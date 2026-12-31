@@ -1,5 +1,5 @@
 import { app } from "./app.ts";
-import { toast } from "./dom.ts";
+import { h, select, toast } from "./dom.ts";
 import { AudioIn, lagOf } from "../io/input.ts";
 import type { Recorder } from "../core/recorder.ts";
 import { newClip, uid, type Clip, type Take, type Track } from "../core/project.ts";
@@ -8,11 +8,44 @@ import { keys } from "./keyboard.ts";
 import { addTrack } from "./session.ts";
 import { carve } from "./lanes.ts";
 import { loadTake, stash } from "../core/clip-audio.ts";
-import { barAt, floorBar, timeMap } from "../core/time.ts";
+import { floorBar, timeMap } from "../core/time.ts";
 
 const KEY = "openprod-recording";
-export const recPrefs: { count: number; offset: number; measured: number | null } = Object.assign({ count: 1, offset: 0, measured: null }, (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { return {}; } })());
-export const saveRecPrefs = () => localStorage.setItem(KEY, JSON.stringify(recPrefs));
+const stored = (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { return {}; } })();
+const beats = stored.countBeats ?? (stored.count ?? 1) * 4;
+export const recPrefs = {
+  countBeats: Number.isSafeInteger(beats) && beats >= 0 ? Number(beats) : 4,
+  lastCount: Number.isSafeInteger(stored.lastCount) && stored.lastCount > 0 ? Number(stored.lastCount) : 4,
+  offset: Number(stored.offset ?? 0),
+  measured: (stored.measured ?? null) as number | null,
+};
+export function saveRecPrefs() {
+  if (recPrefs.countBeats > 0) recPrefs.lastCount = recPrefs.countBeats;
+  localStorage.setItem(KEY, JSON.stringify(recPrefs));
+}
+
+export function countInControl() {
+  const presets = [["0", "None"], ["4", "4 beats"], ["8", "8 beats"], ["custom", "Custom beats"]];
+  const value = String(recPrefs.countBeats);
+  const initial = presets.some(([key]) => key === value) ? value : "custom";
+  const custom = h("input", { type: "number", class: "num-in", min: 0, step: 1, value, hidden: initial !== "custom", "aria-label": "Custom count-in beats",
+    oninput: () => {
+      if (custom.value && Number.isSafeInteger(custom.valueAsNumber) && custom.valueAsNumber >= 0) {
+        recPrefs.countBeats = custom.valueAsNumber;
+        saveRecPrefs();
+      }
+    },
+    onblur: () => { custom.value = String(recPrefs.countBeats); },
+  });
+  const menu = select(initial, presets as [string, string][], (choice) => {
+    custom.hidden = choice !== "custom";
+    if (choice === "custom") { custom.focus(); custom.select(); return; }
+    recPrefs.countBeats = Number(choice);
+    custom.value = choice;
+    saveRecPrefs();
+  });
+  return h("label", null, "Count-in ", menu, custom);
+}
 
 let input: AudioIn | null = null;
 export const audioIn = () => (input ??= new AudioIn(app.ctx));
@@ -30,9 +63,15 @@ export async function startRecord() {
   const eng = app.engine;
   if (t.instrument.type !== "audio") {
     if (t.code !== undefined) { toast("This track plays code. Pick another track to record on.", "error"); return; }
+    if (t.fixSource) {
+      const source = app.project.tracks.find(track => track.id === t.fixSource);
+      if (!source?.fixRanges?.some(r => r.end !== undefined)) { toast("Mark the start and end of a fix on the original row first."); return; }
+      if (!t.fixActive) { app.checkpoint(); t.fixActive = true; app.changed({ render: false }); }
+      eng.mode = "arrange";
+    }
     rec.on = rec.notes = keys.rec = true; rec.track = t.id; keys.checkpointed = false;
     if (app.view === "arrange" && !eng.playing) eng.mode = "arrange";
-    if (!eng.playing) app.play(); else app.render();
+    if (!eng.playing) app.play(undefined, recPrefs.countBeats); else app.render();
     toast("Recording notes. Play the keys, pads or a MIDI keyboard.");
     return;
   }
@@ -48,9 +87,8 @@ export async function startRecord() {
     rec.peaks = [];
     recorder.onChunk = (c) => { for (let i = 0; i < c[0].length; i += 1024) { let m = 0; for (let k = i; k < Math.min(c[0].length, i + 1024); k++) m = Math.max(m, Math.abs(c[0][k])); rec.peaks.push(m); } };
     await recorder.start();
-    const start = eng.loop ? eng.loop[0] : floorBar(app.project, Math.max(0, eng.startBeat)), lead = recPrefs.count * barAt(app.project, start).len;
-    eng.countIn = start;
-    app.play(start - lead);
+    const start = eng.loop ? eng.loop[0] : floorBar(app.project, Math.max(0, eng.startBeat));
+    app.play(start, recPrefs.countBeats);
     take = { recorder, zero: eng.timeOf(start), delay: eng.delay + (recPrefs.measured ?? mic.delay + recPrefs.offset / 1000) };
     Object.assign(rec, { on: true, notes: false, track: t.id, start, loop: eng.loop ? eng.loop[1] - eng.loop[0] : 0 });
   } catch (e) { toast(e instanceof Error ? e.message : String(e), "error"); }

@@ -69,10 +69,17 @@ class App {
     if (["session", "arrange", "code", "mix", "dj", "master", "sound"].includes(view)) this.view = view;
   }
 
+  toggleMetronome() {
+    this.engine.metronome = !this.engine.metronome;
+    localStorage.setItem("openprod-metronome", String(this.engine.metronome));
+    this.render();
+  }
+
   async boot() {
     this.ctx = new AudioContext({ latencyHint: "interactive" });
     await Promise.all(["./deck-processor.js", "./fx-processor.js", "./recorder-processor.js"].map((m) => this.ctx.audioWorklet.addModule(m)));
     this.engine = new Engine(this.ctx);
+    this.engine.metronome = localStorage.getItem("openprod-metronome") !== "false";
     this.out = new Outputs(this.ctx, this.engine.master.out);
     await this.out.refresh();
     this.engine.clipBuffer = (part, base, time, key) => this.clips.get(part, base, time, key);
@@ -231,7 +238,7 @@ class App {
   }
 
   // ---------- transport ----------
-  play(from?: number) {
+  play(from?: number, leadBeats = 0) {
     const now = performance.now(); // the audio clock stands still while this runs
     // Play always plays something: the timeline from the timeline, otherwise launched clips or the first scene.
     const eng = this.engine;
@@ -243,7 +250,11 @@ class App {
         else if (this.project.tracks.some((t) => t.lane.length)) eng.mode = "arrange";
       }
     }
-    this.engine.play(from);
+    if (leadBeats > 0 && !eng.playing) {
+      const start = eng.loop && eng.mode === "arrange" ? eng.loop[0] : Math.max(0, from ?? eng.startBeat);
+      eng.countIn = start;
+      eng.play(start - leadBeats);
+    } else eng.play(from);
     this.onTransport?.(true, now);
     if (this.midi.clockOutputs.size) this.midi.transportOut("start");
     this.render();

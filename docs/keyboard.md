@@ -14,9 +14,11 @@ Notes play on the selected track and are held until you let go, like a real inst
 
 To record a microphone or an instrument, see [Recording audio](recording.md).
 
+To set the tempo with a MIDI pad or key, open the small arrow beside the metronome and tap once per beat. After three taps the tempo updates. Click outside the menu to play notes again.
+
 ## Record on the timeline
 
-Select a track in Arrange and press **R**. The song plays from the playhead and your notes land in a new clip there, or in the clip under the playhead. Stop when you are done.
+Choose **Count-in** in the tempo menu: **4 beats**, **8 beats**, **Custom beats**, or **None**. When the transport is stopped, the clicks finish before recording starts. Select a track in Arrange and press **R**. The song plays from the playhead and your notes land in a new clip there, or in the clip under the playhead. Stop when you are done.
 
 ## Record into a clip
 

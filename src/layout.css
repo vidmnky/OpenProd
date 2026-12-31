@@ -223,3 +223,7 @@ main.closed { grid-template-rows: minmax(0, 1fr) auto; }
 .djmixer.outside .xf, .djmixer.outside .fader-row .fader { opacity: .35; }
 @media (max-width: 480px) { .out-choices { grid-template-columns: 1fr; } .out-row { grid-template-columns: 1fr auto; } .out-row > span:first-child { grid-column: 1 / -1; } }
 .phones { gap: 18px !important; }
+
+.fix-band { position: absolute; inset-block: 0; background: #41d5b533; border-inline: 2px solid #60dfbf; pointer-events: none; z-index: 3; }
+.fix-pin { position: absolute; top: 0; width: 32px; height: 28px; border: 1px solid #aaf2dd; border-radius: 14px; background: #195c50; color: white; cursor: ew-resize; touch-action: none; z-index: 4; }
+.fix-pin.end { transform: translateX(-100%); bottom: 0; top: auto; }

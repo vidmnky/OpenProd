@@ -88,7 +88,11 @@ export type Placement = { clip: string; start: number; len: number; off?: number
 export type AutoTarget = "vol" | "filter" | "cutoff" | "res" | "pan" | "sendA" | "sendB" | `fx:${string}:${string}`;
 export type AutoLane = { target: AutoTarget; points: [number, number][] };
 
+export type FixRange = { start: number; end?: number };
 export type Track = {
+  fixSource?: string;
+  fixRanges?: FixRange[];
+  fixActive?: boolean;
   id: string;
   name: string;
   hue: number;

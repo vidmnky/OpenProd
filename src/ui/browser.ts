@@ -1,3 +1,4 @@
+import { popMenu } from "./menu.ts";
 import { app } from "./app.ts";
 import { button, h, icon, pickFile, toast } from "./dom.ts";
 import { addTrack } from "./session.ts";
@@ -94,8 +95,23 @@ async function withSamples(t: Track, label: string) {
   else if (need.length) toast(`${label} ready`);
 }
 
+export function synthSoundItems(t: Track) {
+  if (t.instrument.type !== "synth") return [];
+  return SYNTH_PRESETS.map((preset) => ({
+    label: preset.name, hint: preset.cat,
+    run: () => {
+      app.checkpoint();
+      app.selTrack = t.id;
+      applyPreset(t, preset.name, preset.p, false);
+    },
+  }));
+}
+
 function loadPreset(name: string, p: Partial<ReturnType<typeof defaultSynth>>, newTrack: boolean) {
-  const t = target("synth", newTrack);
+  applyPreset(target("synth", newTrack), name, p, newTrack);
+}
+
+function applyPreset(t: Track, name: string, p: Partial<ReturnType<typeof defaultSynth>>, newTrack: boolean) {
   if (t.instrument.type !== "synth") return;
   t.instrument.params = { ...defaultSynth(), ...p };
   if (newTrack || /^Synth \d+$/.test(t.name)) t.name = name;
@@ -323,6 +339,12 @@ export function browserView(): HTMLElement {
         class: `br-item ${browser.sel === r.key ? "sel" : ""}`, title: "Click to hear it. Double-click or press the arrow to load it onto the selected track.",
         onclick: () => { browser.sel = r.key; r.preview?.(); app.render(); },
         ondblclick: () => r.load(false),
+        oncontextmenu: (e: MouseEvent) => {
+          const t = app.track;
+          if (!t || t.instrument.type !== "synth" || (browser.section !== "sounds" && browser.section !== "instruments")) return;
+          e.preventDefault();
+          popMenu(e.clientX, e.clientY, synthSoundItems(t));
+        },
       },
         icon(glyph), h("span", { class: "br-name" }, r.name),
         r.badge ? h("span", { class: "br-badge" }, r.badge) : null,

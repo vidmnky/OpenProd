@@ -19,6 +19,7 @@ export type Channel = {
   lp: BiquadFilterNode;
   hp: BiquadFilterNode;
   pan: StereoPannerNode;
+  fixGate: GainNode;
   auto: GainNode;
   fader: GainNode;
   meter: AnalyserNode;
@@ -242,7 +243,8 @@ export class Engine {
     input.connect(wait);
     let node: AudioNode = wait;
     for (const f of fx) { node.connect(f.input); node = f.output; }
-    node.connect(lp).connect(hp).connect(pan).connect(auto).connect(fader).connect(meter);
+    const fixGate = ctx.createGain();
+    node.connect(fixGate).connect(lp).connect(hp).connect(pan).connect(auto).connect(fader).connect(meter);
     const group = track.group && this.groups.get(track.group);
     fader.connect(group?.input ?? this.master.input);
     fader.connect(sendA).connect(group?.sends[0] ?? this.returnA.input);
@@ -253,7 +255,7 @@ export class Engine {
       : ins.type === "sampler" ? new Sampler(ctx, input, ins.params)
       : ins.type === "plugin" ? this.plugins?.instrument(track.id, ins.params, input) ?? null
       : null;
-    return { track, inst, input, wait, fx, lp, hp, pan, auto, fader, meter, sendA, sendB };
+    return { track, fixGate, inst, input, wait, fx, lp, hp, pan, auto, fader, meter, sendA, sendB };
   }
 
   // Rebuild one track's effect chain without touching its instrument.
@@ -279,6 +281,7 @@ export class Engine {
     ch.inst?.dispose?.();
     this.cut(this.ctx.currentTime, ch.track.id);
     for (const f of ch.fx) f.dispose();
+    ch.fixGate.disconnect();
     ch.auto.disconnect();
     ch.fader.disconnect();
     ch.input.disconnect();
@@ -367,7 +370,7 @@ export class Engine {
         s.queued = null;
         s.enterAt = undefined;
       }
-      if (this.mode === "session") s.startBeat = Math.floor(fromBeat / this.bar) * this.bar;
+      if (this.mode === "session") s.startBeat = Math.floor(Math.max(fromBeat, this.countIn) / this.bar) * this.bar;
     }
     this.startTimer();
   }
@@ -382,6 +385,8 @@ export class Engine {
     const now = this.ctx.currentTime;
     this.cut(now);
     for (const ch of this.channels.values()) {
+      ch.fixGate.gain.cancelScheduledValues(now);
+      ch.fixGate.gain.setValueAtTime(1, now);
       ch.inst?.stopAll(now);
       // Preserve the level of an in-progress layer fade while voices release.
       const gain = ch.input.gain;
@@ -505,6 +510,13 @@ export class Engine {
   // Schedules every note that starts in [from, to) beats. Used live and for offline renders.
   scheduleSpan(from: number, to: number, only?: Set<string>) {
     const p = this.project;
+    if (from < this.countIn) {
+      const until = Math.min(to, this.countIn);
+      const first = this.countIn + Math.ceil(from - this.countIn - 1e-9);
+      for (let beat = first; beat < until - 1e-9; beat++) this.click(this.timeOf(beat), 0);
+      if (to <= this.countIn) return;
+      from = this.countIn;
+    }
     // Quantized clip launches happen on bar lines.
     const bar = this.bar, nextBar = Math.ceil(from / bar - 1e-9) * bar;
     if (nextBar < to) {
@@ -550,6 +562,20 @@ export class Engine {
       const ch = this.channels.get(t.id);
       if (!ch) continue;
       if (this.mode === "arrange") {
+        const source = t.fixSource ? p.tracks.find(track => track.id === t.fixSource) : t;
+        if (source?.fixRanges?.length) {
+          const active = t.fixSource ? t.fixActive : p.tracks.some(track => track.fixSource === t.id && track.fixActive);
+          const ranges = source.fixRanges;
+          const inside = ranges.some(r => r.end !== undefined && from >= r.start && from < r.end);
+          const gain = ch.fixGate.gain;
+          const level = (marked: boolean) => Number(!active || (t.fixSource ? marked : !marked));
+          gain.setValueAtTime(level(inside), this.timeOf(from));
+          for (const r of ranges) {
+            if (r.end === undefined) continue;
+            if (r.start > from && r.start < to) gain.setValueAtTime(level(true), this.timeOf(r.start));
+            if (r.end > from && r.end < to) gain.setValueAtTime(level(false), this.timeOf(r.end));
+          }
+        }
         if (t.auto?.length) this.automate(ch, from, to);
         for (const pl of t.lane) {
           const clip = clipOf(t, pl.clip), origin = pl.start - (pl.off ?? 0);
@@ -566,9 +592,8 @@ export class Engine {
       if (pat && (this.mode === "session" || t.lane.length === 0)) this.patternNotes(ch, pat, from, to);
     }
     this.fresh = false;
-    if (this.metronome || from < this.countIn) {
-      const until = this.metronome ? to : Math.min(to, this.countIn);
-      for (const c of clicks(this.mode === "arrange" ? p : { sig: p.sig }, from, until)) this.click(this.timeOf(c.beat), c.level);
+    if (this.metronome) {
+      for (const c of clicks(this.mode === "arrange" ? p : { sig: p.sig }, from, to)) this.click(this.timeOf(c.beat), c.level);
     }
     if (this.clockOut) {
       // MIDI clock is 24 pulses per quarter note.

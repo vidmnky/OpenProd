@@ -7,7 +7,7 @@
 1. Choose **Record a song** on the first screen, or **+ Track > Audio** in Arrange.
 2. Pick the input in the panel below. Press **Check the level** and allow the microphone. Aim for the meter to stay out of the red at your loudest.
 3. Wear headphones. Turn on **Hear myself** only with headphones, because speakers feed back into the microphone.
-4. Press **R**. One bar of clicks counts you in, then the red block grows on the track. Press **Space** to stop.
+4. Press **R**. The selected number of clicks counts you in, then the red block grows on the track. Press **Space** to stop.
 
 The recording starts at the bar where the playhead is. It is stored as 24 bit audio on this device.
 
@@ -81,3 +81,5 @@ Search for **Tuner** (Ctrl+K). Play one string or sing one note. It shows the no
 ## Effects for a start
 
 An empty track offers effect chains in its device panel: **Lead vocal**, **Backing vocals**, **Acoustic guitar**, **Electric guitar** and more. They are ordinary effects that you can change.
+
+The live metronome defaults to on and the count-in defaults to four beats. OpenProd remembers your choices in this browser at this studio address. Turning the count-in back on restores the last positive beat count.

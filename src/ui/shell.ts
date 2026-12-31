@@ -20,7 +20,7 @@ import { masterView } from "./master.ts";
 import { popMenu } from "./menu.ts";
 import { mixerView } from "./mixer.ts";
 import { openPalette } from "./palette.ts";
-import { rec, recPrefs, saveRecPrefs, toggleRecord } from "./recording.ts";
+import { rec, countInControl, toggleRecord } from "./recording.ts";
 import { SCALES, SCALE_LABEL } from "../core/scales.ts";
 import { sessionView } from "./session.ts";
 import { beatView, modeButton, simple } from "./simple.ts";
@@ -81,7 +81,7 @@ function transport() {
       h("button", { class: "lcd-key lcd-sig", title: "Time signature. Right-click a bar on the ruler to change it partway", onclick: (e: MouseEvent) => { const s = sigNow(), r = (e.currentTarget as HTMLElement).getBoundingClientRect(); popMenu(r.left, r.bottom + 6, sigItems(s.bar, s.sig)); } }, sigNow().sig.join("/")),
       h("button", { class: "lcd-key", title: "The key of the song. Guides the note editor, chords and vocal tuning", onclick: (e: MouseEvent) => keyMenu(e) }, keyName)),
     button(icon("loop"), toggleLoop, { class: `tbtn ghost ${eng.loop ? "on" : ""}`, title: `Loop (${showKey(keyOf("loop"))}). Drag on the ruler to choose where`, id: "[Transport].loop" }),
-    button(icon("metro"), () => { eng.metronome = !eng.metronome; app.render(); }, { class: `tbtn ghost ${eng.metronome ? "on" : ""}`, title: `Metronome (${showKey(keyOf("metronome"))})` }),
+    button(icon("metro"), () => app.toggleMetronome(), { class: `tbtn ghost ${eng.metronome ? "on" : ""}`, title: `Metronome (${showKey(keyOf("metronome"))})` }),
     button(icon("down"), (e) => tempoMenu(e), { class: "tbtn ghost slim", title: "Tap tempo, swing and count-in" }));
 }
 
@@ -114,7 +114,7 @@ function tempoMenu(e: MouseEvent) {
       if (taps.length >= 3) { app.engine.setTempo(Math.round((60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1))) * 10) / 10); app.changed(); }
     }, { class: "big-tap" }),
     h("label", null, "Swing", h("input", { type: "range", min: 0, max: 0.8, step: 0.01, value: p.swing, oninput: (ev: Event) => { p.swing = Number((ev.target as HTMLInputElement).value); app.changed({ render: false }); } })),
-    h("label", null, "Count-in", select(String(recPrefs.count), [["0", "None"], ["1", "1 bar"], ["2", "2 bars"]], (v) => { recPrefs.count = Number(v); saveRecPrefs(); })),
+    countInControl(),
     h("label", null, h("input", { type: "checkbox", checked: timeline.follow, onchange: (ev: Event) => { timeline.follow = (ev.target as HTMLInputElement).checked; } }), "Timeline follows the playhead"));
 }
 

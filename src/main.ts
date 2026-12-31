@@ -23,6 +23,7 @@ import { clearAreas, comboOf, findKey } from "./ui/actions.ts";
 import { hints, shell } from "./ui/shell.ts";
 import { studioActions } from "./ui/studio.ts";
 import { finishRecord } from "./ui/recording.ts";
+import { markFix } from "./ui/arrange.ts";
 import { addTrack } from "./ui/session.ts";
 import { demoProject } from "./core/project.ts";
 import { position } from "./core/time.ts";
@@ -62,6 +63,9 @@ function keys(e: KeyboardEvent) {
   if (e.key === " " && tgt.closest(".song-bar button, .mode-btn, .modal button, .views button, .bench button")) return;
   if (simple.active && e.key === " " && tgt.closest("button")) return;
   const combo = comboOf(e), a = findKey(combo);
+  if (combo === "d" && app.view === "arrange" && app.engine.playing && !kbd.rec && !simple.active) {
+    if (e.repeat || markFix()) { e.preventDefault(); return; }
+  }
   if (a && (!simple.active || combo.startsWith("mod+") || combo === "space")) { if (e.repeat && a.bare) return; e.preventDefault(); a.run(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey || simple.active || app.view === "dj") return;
   if (e.key === "Tab" && kbd.open) { e.preventDefault(); setSustain(true); return; }
@@ -172,7 +176,12 @@ async function start() {
     document.addEventListener("keyup", keysUp);
     addEventListener("blur", () => { held.clear(); allNotesOff(); });
     // While you DJ, an unmapped pad or knob on the mixer must not play the studio's synth.
-    app.onMidiNote = (pitch, vel, on) => { if (!on) noteOff(pitch); else if (app.view !== "dj") noteOn(pitch, vel); };
+    app.onMidiNote = (pitch, vel, on) => {
+      if (!on) return noteOff(pitch);
+      const tap = document.querySelector<HTMLButtonElement>(".tempo-menu .big-tap");
+      if (tap && !kbd.rec) tap.click();
+      else if (app.view !== "dj") noteOn(pitch, vel);
+    };
     app.onMidiCC = (cc, v) => { if (cc === 64) setSustain(v >= 0.5 && app.view !== "dj"); else if (cc === 123) allNotesOff(); };
     app.midi.onChange = () => app.render();
     // Ask for MIDI quietly when the browser already granted it.

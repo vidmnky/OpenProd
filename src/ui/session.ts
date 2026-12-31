@@ -1,6 +1,8 @@
 import { safeHue } from "./theme.ts";
 import { app } from "./app.ts";
 import { button, fader, h, icon, knob, peakDb, pickFile, toast } from "./dom.ts";
+import { popMenu } from "./menu.ts";
+import { synthSoundItems } from "./browser.ts";
 import { paintClip } from "./arrange.ts";
 import { meter } from "./mixer.ts";
 import { barLen } from "../core/time.ts";
@@ -55,7 +57,11 @@ export function sessionView(): HTMLElement {
   // Header row: one colored title per track, scenes column on the right.
   for (const t of p.tracks) {
     const sel = t.id === app.selTrack;
-    grid.append(h("div", { class: `cell thead ${sel ? "sel" : ""}`, "data-track": t.id, style: `--hue:${safeHue(t.hue)}`, onclick: () => select(t), title: `${t.name} (${trackKind(t)})` },
+    grid.append(h("div", { class: `cell thead ${sel ? "sel" : ""}`, "data-track": t.id, style: `--hue:${safeHue(t.hue)}`, onclick: () => select(t), oncontextmenu: (e: MouseEvent) => {
+      if (t.instrument.type !== "synth") return;
+      e.preventDefault();
+      popMenu(e.clientX, e.clientY, synthSoundItems(t));
+    }, title: `${t.name} (${trackKind(t)})` },
       h("span", { class: "tname" }, t.name), h("span", { class: "tkind" }, trackKind(t))));
   }
   grid.append(h("div", { class: "cell thead master-head" }, h("span", { class: "tname" }, "Scenes")));

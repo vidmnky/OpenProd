@@ -77,3 +77,9 @@ Automation plays when the arrangement plays and in every export (mixdown, stems,
 - **Noise** track volume: from -30 dB up to 0 dB, then -60 dB on the last beat before the drop.
 
 The Night Drive example song does exactly this. Open it from the folder menu and press **A** on its lanes to see.
+
+## Fix a synth performance
+
+Drag the original synth track name down and release to create **This One Fix** below it. Play the timeline with the original row selected. Press **D** at the start and end of each section. The pairs stay in the song across loops and saves. Drag either round handle horizontally to adjust it without snapping. Hold **Shift** while dragging for fine timing.
+
+Select the fix row and press **R**. Inside each completed section the fix row replaces the original and records your MIDI notes. Outside those sections the original plays. The original clips remain editable.

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Studio settings backup</title>
+<style>body{font:1rem/1.5 system-ui;max-width:40rem;margin:4rem auto;padding:0 1rem}button,input{font:inherit}label{display:block;margin-top:2rem}</style>
+<h1>Studio settings backup</h1>
+<p>Save the preferences from this browser. To restore them, open this page in the destination studio, choose your backup, then reload the studio.</p>
+<button id="save">Download settings</button>
+<label>Restore settings from a backup <input type="file" id="restore" accept=".json"></label>
+<p role="status" id="status"></p>
+<script type="module">
+const keys = ["metronome", "recording", "shortcuts", "midi-map", "layout", "workspaces", "keys", "snap", "browser", "detail-h", "detail-w", "theme", "a11y", "viz"].map(name => "openprod-" + name);
+const status = document.querySelector("#status");
+document.querySelector("#save").onclick = () => {
+  const values = Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)]));
+  const data = JSON.stringify({ format: "openprod-preferences-v1", values }, null, 2);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+  link.download = "openprod-settings.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+document.querySelector("#restore").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const { format, values } = JSON.parse(await file.text());
+    if (format !== "openprod-preferences-v1" || !values || !keys.every(key => values[key] === null || typeof values[key] === "string")) throw new Error("Invalid settings file.");
+    for (const key of keys) {
+      if (values[key] === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, values[key]);
+    }
+    status.textContent = "Settings restored. Reload OpenProd.";
+  } catch (error) { status.textContent = error.message; }
+  event.target.value = "";
+};
+</script></html>

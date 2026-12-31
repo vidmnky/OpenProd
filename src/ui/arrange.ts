@@ -1,7 +1,8 @@
+import { synthSoundItems } from "./browser.ts";
 import { safeHue } from "./theme.ts";
 import { whoIsOn } from "./together.ts";
 import { app } from "./app.ts";
-import { button, h, icon, select } from "./dom.ts";
+import { button, h, icon, select, toast } from "./dom.ts";
 import { addTrack, trackKind } from "./session.ts";
 import { clipOf, newClip, uid, unroll, type AutoLane, type AutoTarget, type Clip, type Placement, type Track } from "../core/project.ts";
 import { autoSpec, targetsFor, tidy } from "../core/automation.ts";
@@ -53,6 +54,7 @@ export function arrangeView(): HTMLElement {
     lanes.push({ t, el: lane });
     for (const pl of t.lane) lane.append(block(t, pl, lanes));
     if (rec.on && rec.track === t.id && !rec.notes) lane.append(liveBlock(t));
+    drawFixRanges(lane, t);
     laneEvents(lane, t);
     canvas.append(lane);
     if (showAuto.has(t.id)) {
@@ -206,6 +208,77 @@ function addMarker(beat: number) {
   });
 }
 
+function makeFixRow(source: Track) {
+  const tracks = app.project.tracks;
+  const existing = tracks.find(t => t.fixSource === source.id);
+  if (existing) { app.selTrack = existing.id; app.render(); return; }
+  app.checkpoint();
+  const fix: Track = { ...structuredClone(source), id: uid("t"), name: "This One Fix",
+    fixSource: source.id, fixRanges: undefined, fixActive: false, lane: [], pool: [],
+    slots: source.slots.map(() => null), auto: undefined, mute: false };
+  source.fixRanges ??= [];
+  tracks.splice(tracks.indexOf(source) + 1, 0, fix);
+  app.selTrack = source.id;
+  app.changed({ rebuild: true });
+}
+
+export function markFix() {
+  const source = app.track;
+  if (!source || source.fixSource || !app.project.tracks.some(t => t.fixSource === source.id)) return false;
+  const ranges = source.fixRanges ??= [];
+  const beat = Math.max(0, app.engine.beat);
+  const open = ranges.find(r => r.end === undefined);
+  if (open && beat <= open.start) { toast("Place the end after the start"); return true; }
+  if (ranges.some(r => r.end !== undefined && beat >= r.start && (open?.start ?? beat) < r.end)) {
+    toast("Choose a point outside the existing fix section"); return true;
+  }
+  app.checkpoint();
+  if (open) open.end = beat;
+  else ranges.push({ start: beat });
+  ranges.sort((a, b) => a.start - b.start);
+  app.changed();
+  return true;
+}
+
+function drawFixRanges(lane: HTMLElement, track: Track) {
+  const source = track.fixSource ? app.project.tracks.find(t => t.id === track.fixSource) : track;
+  const ranges = source?.fixRanges ?? [];
+  ranges.forEach((range, index) => {
+    const band = h("div", { class: "fix-band" });
+    lane.append(band);
+    const place = () => {
+      band.style.left = range.start * view.zoom + "px";
+      band.style.width = ((range.end ?? range.start) - range.start) * view.zoom + "px";
+    };
+    place();
+    if (track.fixSource) return;
+    for (const edge of ["start", "end"] as const) {
+      const initial = range[edge];
+      if (initial === undefined) continue;
+      const pin = h("button", { class: "fix-pin " + edge, title: "Drag the " + edge + " marker. Hold Shift for fine timing.", "aria-label": "Fix " + (index + 1) + " " + edge }, edge === "start" ? "▶" : "◀");
+      pin.style.left = initial * view.zoom + "px";
+      lane.append(pin);
+      pin.ondblclick = e => e.stopPropagation();
+      pin.onpointerdown = e => {
+        if (e.button) return;
+        e.preventDefault(); e.stopPropagation();
+        pin.setPointerCapture(e.pointerId);
+        let x = e.clientX, value = range[edge]!, moved = false;
+        const low = edge === "start" ? ranges[index-1]?.end ?? 0 : range.start + 0.000001;
+        const high = edge === "start" ? (range.end ?? Infinity) - 0.000001 : ranges[index+1]?.start ?? Infinity;
+        pin.onpointermove = ev => {
+          if (ev.clientX === x) return;
+          if (!moved) { app.checkpoint(); moved = true; }
+          value = Math.min(high, Math.max(low, value + (ev.clientX-x) / view.zoom / (ev.shiftKey ? 1000 : 1)));
+          x = ev.clientX; range[edge] = value;
+          pin.style.left = value * view.zoom + "px"; place();
+        };
+        pin.onlostpointercapture = () => { pin.onpointermove = null; if (moved) app.changed(); };
+      };
+    }
+  });
+}
+
 function headEl(t: Track) {
   const el = h("div", { class: `lane-head ${t.id === app.selTrack ? "sel" : ""}`, style: `--hue:${safeHue(t.hue)}`, "data-track": t.id, onclick: () => { app.selTrack = t.id; app.render(); } },
     h("div", { class: "lh-text" }, h("div", { class: "tname", title: "Double-click to rename", ondblclick: () => ask("Track name", t.name, (v) => { app.checkpoint(); t.name = v; app.changed(); }) }, t.name), h("div", { class: "tkind" }, trackKind(t), ...whoIsOn(t.id))),
@@ -218,6 +291,7 @@ function headEl(t: Track) {
   // Drag a track up or down to reorder.
   el.addEventListener("pointerdown", (e) => {
     if (e.button || (e.target as HTMLElement).closest("button")) return;
+    const fixDrag = (e.target as HTMLElement).closest(".tname") && t.instrument.type === "synth" && !t.fixSource && t.code === undefined;
     const y0 = e.clientY, all = [...el.parentElement!.querySelectorAll<HTMLElement>(".lane-head[data-track]")];
     let to = -1;
     const move = (ev: PointerEvent) => {
@@ -228,8 +302,9 @@ function headEl(t: Track) {
       all.forEach((x, i) => x.classList.toggle("drop-above", i === to));
     };
     addEventListener("pointermove", move);
-    addEventListener("pointerup", () => {
+    addEventListener("pointerup", (end) => {
       removeEventListener("pointermove", move);
+      if (fixDrag && end.clientY >= y0 + 8) { makeFixRow(t); return; }
       if (to < 0) return;
       const list = app.project.tracks, i = list.indexOf(t);
       app.checkpoint();
@@ -243,6 +318,7 @@ function headEl(t: Track) {
 
 export function trackItems(t: Track) {
   return [
+    ...synthSoundItems(t),
     { label: "Rename", run: () => ask("Track name", t.name, (v) => { app.checkpoint(); t.name = v; app.changed(); }) },
     { label: "Change color", run: () => { app.checkpoint(); t.hue = (t.hue + 40) % 360; for (const c of [...t.slots, ...(t.pool ?? [])]) if (c) c.color = t.hue; app.changed(); } },
     { label: "Duplicate track", run: () => duplicateTrack(t) },

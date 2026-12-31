@@ -1,5 +1,8 @@
 # Instruments and sounds
 
+Right-click a synth track name and click a preset to change its sound. Your recorded notes stay on the track.
+
+
 Every track has one instrument: a synth, a drum machine, a sampler, a live code pattern or a MIDI output to external gear.
 
 ## Sound Design
