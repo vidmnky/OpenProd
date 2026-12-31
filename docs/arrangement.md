@@ -80,6 +80,12 @@ The Night Drive example song does exactly this. Open it from the folder menu and
 
 ## Fix a synth performance
 
-Drag the original synth track name down and release to create **This One Fix** below it. Play the timeline with the original row selected. Press **D** at the start and end of each section. The pairs stay in the song across loops and saves. Drag either round handle horizontally to adjust it without snapping. Hold **Shift** while dragging for fine timing.
+Select a synth row and press **D** at the start and end of a fix during timeline playback. Click a section to select it, or Ctrl-click (Command-click on Mac) to add or remove it. Drag the round endpoints to refine timing. Hold Shift to drag in fine increments.
 
-Select the fix row and press **R**. Inside each completed section the fix row replaces the original and records your MIDI notes. Outside those sections the original plays. The original clips remain editable.
+Press **R** to start with your count-in. By default the first marked section records once, with two beats of musical lead-in where available and two beats after the fix. Right-click the section or either endpoint to change the playback range.
+
+- **Stop after this fix** plays one pass.
+- **Loop this fix** repeats the phrase until you stop. Each pass with MIDI notes adds a separate take.
+- **Till end of song** repeats from the flag on the top ruler through the song end. Only selected, unlocked sections accept notes. Drag the flag left to hear more of the song before the fixes.
+
+Right-click a section and choose a take to audition it with playback. **Use this fix** locks that take and removes the section from recording. Empty passes preserve the selected take. **Original** restores the original performance for that section. The fix row holds the replacement clips while the original clips remain editable.

@@ -1,10 +1,11 @@
+import { chooseTake, fixRow, fixSource, fixWindow, prepareFixes } from "./fixTakes.ts";
 import { synthSoundItems } from "./browser.ts";
 import { safeHue } from "./theme.ts";
 import { whoIsOn } from "./together.ts";
 import { app } from "./app.ts";
 import { button, h, icon, select, toast } from "./dom.ts";
 import { addTrack, trackKind } from "./session.ts";
-import { clipOf, newClip, uid, unroll, type AutoLane, type AutoTarget, type Clip, type Placement, type Track } from "../core/project.ts";
+import { clipOf, newClip, uid, unroll, type AutoLane, type AutoTarget, type Clip, type FixRange, type Placement, type Track } from "../core/project.ts";
 import { autoSpec, targetsFor, tidy } from "../core/automation.ts";
 import { fadeAt, pieces } from "../core/clip-audio.ts";
 import { barAt, barLen, ceilBar, flatTime, floorBar, roundBar, timeMap } from "../core/time.ts";
@@ -152,6 +153,33 @@ function rulerEl(beats: number) {
   const zoom = view.zoom, eng = app.engine, p = app.project;
   const ruler = h("div", { class: `ruler ${p.markers?.length ? "marked" : ""}`, style: `width:${beats * zoom}px`, title: "Click to move the playhead, drag to loop, double-click to add a marker, right-click for time signature and tempo" });
   ruler.append(...barNumbers(beats, zoom));
+  const source = fixSource();
+  if (source?.fixRanges?.some(r => r.end !== undefined)) {
+    const initial = fixWindow(source)?.[0] ?? source.fixStart ?? Math.max(0, source.fixRanges[0].start - 2);
+    const pin = h("button", { class: "fix-loop-pin", title: "Drag loop start", "aria-label": "Loop start pin", style: `left:${initial * zoom}px` }, "⚑");
+    pin.ondblclick = event => event.stopPropagation();
+    pin.onpointerdown = event => {
+      if (event.button) return;
+      event.preventDefault(); event.stopPropagation();
+      pin.setPointerCapture(event.pointerId);
+      const x = event.clientX;
+      let moved = false;
+      pin.onpointermove = ev => {
+        if (!moved) app.checkpoint();
+        moved = true;
+        const first = source.fixRanges?.find(r => r.armed && !r.locked);
+        source.fixStart = Math.min(first?.start ?? beats, Math.max(0, initial + (ev.clientX - x) / zoom));
+        pin.style.left = source.fixStart * zoom + "px";
+      };
+      pin.onlostpointercapture = () => {
+        pin.onpointermove = null;
+        if (!moved) return;
+        if (eng.punchTrack === source.id && eng.loop) eng.loop = fixWindow(source) ?? eng.loop;
+        app.changed();
+      };
+    };
+    ruler.append(pin);
+  }
   if (eng.loop) ruler.append(h("div", { class: "loopbar", style: `left:${eng.loop[0] * zoom}px;width:${(eng.loop[1] - eng.loop[0]) * zoom}px` }));
   for (const m of p.markers ?? []) {
     const el = h("button", { class: "marker", style: `left:${m.beat * zoom}px`, title: `${m.name}. Click to jump, right-click for more` }, m.name);
@@ -219,12 +247,13 @@ function makeFixRow(source: Track) {
   source.fixRanges ??= [];
   tracks.splice(tracks.indexOf(source) + 1, 0, fix);
   app.selTrack = source.id;
-  app.changed({ rebuild: true });
+  app.changed({ rebuild: fix });
 }
 
 export function markFix() {
   const source = app.track;
-  if (!source || source.fixSource || !app.project.tracks.some(t => t.fixSource === source.id)) return false;
+  if (!source || source.fixSource || source.instrument.type !== "synth" || source.code !== undefined) return false;
+  if (!fixRow(source)) makeFixRow(source);
   const ranges = source.fixRanges ??= [];
   const beat = Math.max(0, app.engine.beat);
   const open = ranges.find(r => r.end === undefined);
@@ -233,11 +262,34 @@ export function markFix() {
     toast("Choose a point outside the existing fix section"); return true;
   }
   app.checkpoint();
-  if (open) open.end = beat;
+  if (open) { open.end = beat; open.armed = !ranges.some(r => r !== open && r.armed); open.takes = []; }
   else ranges.push({ start: beat });
   ranges.sort((a, b) => a.start - b.start);
   app.changed();
   return true;
+}
+
+function fixMenu(e: MouseEvent, source: Track, range: FixRange) {
+  e.preventDefault(); e.stopPropagation();
+  if (range.end === undefined) return;
+  prepareFixes(source);
+  const finish = (change: () => void) => {
+    if (rec.on) app.stop();
+    app.checkpoint(); change(); app.selTrack = source.id; app.changed();
+  };
+  const alone = () => { for (const r of source.fixRanges ?? []) r.armed = r === range; };
+  popMenu(e.clientX, e.clientY, [
+    { label: "Use this fix", off: !range.chosen, run: () => finish(() => { range.locked = true; range.armed = false; }) },
+    ...(range.takes ?? []).map((id, i) => ({ label: "Take " + (i + 1), hint: id === range.chosen ? "Selected" : "", run: () => finish(() => {
+      range.locked = false; chooseTake(source, range, id);
+    }) })),
+    { label: "Original", run: () => finish(() => { range.locked = false; chooseTake(source, range); }) },
+    "line",
+    { label: range.armed ? "Remove from recording" : "Select for recording", run: () => finish(() => { range.locked = false; range.armed = !range.armed; }) },
+    { label: "Stop after this fix", run: () => finish(() => { alone(); range.locked = false; source.fixMode = "stop"; source.fixStart = Math.max(0, range.start - 2); }) },
+    { label: "Loop this fix", run: () => finish(() => { alone(); range.locked = false; source.fixMode = "section"; source.fixStart = Math.max(0, range.start - 2); }) },
+    { label: "Till end of song", run: () => finish(() => { source.fixMode = "song"; if (!range.locked) range.armed = true; }) },
+  ]);
 }
 
 function drawFixRanges(lane: HTMLElement, track: Track) {
@@ -246,6 +298,23 @@ function drawFixRanges(lane: HTMLElement, track: Track) {
   ranges.forEach((range, index) => {
     const band = h("div", { class: "fix-band" });
     lane.append(band);
+    if (source && range.end !== undefined) {
+      band.classList.add("fix-selectable");
+      band.classList.toggle("armed", !!range.armed);
+      band.classList.toggle("locked", !!range.locked);
+      band.title = `Fix ${index + 1}${range.locked ? " (locked)" : ""}. Click to select, Ctrl-click to add, right-click for takes and looping.`;
+      band.onpointerdown = e => e.stopPropagation();
+      band.ondblclick = e => e.stopPropagation();
+      band.onclick = e => {
+        e.stopPropagation();
+        if (rec.on || range.locked) return;
+        app.checkpoint();
+        if (e.ctrlKey || e.metaKey) range.armed = !range.armed;
+        else { for (const r of ranges) r.armed = r === range; }
+        app.selTrack = source.id; app.changed();
+      };
+      band.oncontextmenu = e => fixMenu(e, source, range);
+    }
     const place = () => {
       band.style.left = range.start * view.zoom + "px";
       band.style.width = ((range.end ?? range.start) - range.start) * view.zoom + "px";
@@ -259,6 +328,7 @@ function drawFixRanges(lane: HTMLElement, track: Track) {
       pin.style.left = initial * view.zoom + "px";
       lane.append(pin);
       pin.ondblclick = e => e.stopPropagation();
+      if (source) pin.oncontextmenu = e => fixMenu(e, source, range);
       pin.onpointerdown = e => {
         if (e.button) return;
         e.preventDefault(); e.stopPropagation();
@@ -273,7 +343,7 @@ function drawFixRanges(lane: HTMLElement, track: Track) {
           x = ev.clientX; range[edge] = value;
           pin.style.left = value * view.zoom + "px"; place();
         };
-        pin.onlostpointercapture = () => { pin.onpointermove = null; if (moved) app.changed(); };
+        pin.onlostpointercapture = () => { pin.onpointermove = null; if (moved) { if (source && range.chosen) chooseTake(source, range, range.chosen); app.changed(); } };
       };
     }
   });

@@ -4,7 +4,8 @@ import { AudioIn, lagOf } from "../io/input.ts";
 import type { Recorder } from "../core/recorder.ts";
 import { newClip, uid, type Clip, type Take, type Track } from "../core/project.ts";
 import { encodeWav } from "../io/wav.ts";
-import { keys } from "./keyboard.ts";
+import { fixSource, fixWindow, fixRow, prepareFixes, resetFixPasses } from "./fixTakes.ts";
+import { allNotesOff, keys } from "./keyboard.ts";
 import { addTrack } from "./session.ts";
 import { carve } from "./lanes.ts";
 import { loadTake, stash } from "../core/clip-audio.ts";
@@ -51,6 +52,8 @@ let input: AudioIn | null = null;
 export const audioIn = () => (input ??= new AudioIn(app.ctx));
 
 export const rec: { on: boolean; busy: boolean; track: string; start: number; loop: number; peaks: number[]; notes: boolean } = { on: false, busy: false, track: "", start: 0, loop: 0, peaks: [], notes: false };
+let previousLoop: [number, number] | null = null;
+let stopTimer: number | undefined;
 let take: { recorder: Recorder; zero: number; delay: number } | null = null;
 
 export function toggleRecord() { if (rec.on) app.stop(); else void startRecord(); }
@@ -63,15 +66,33 @@ export async function startRecord() {
   const eng = app.engine;
   if (t.instrument.type !== "audio") {
     if (t.code !== undefined) { toast("This track plays code. Pick another track to record on.", "error"); return; }
-    if (t.fixSource) {
-      const source = app.project.tracks.find(track => track.id === t.fixSource);
-      if (!source?.fixRanges?.some(r => r.end !== undefined)) { toast("Mark the start and end of a fix on the original row first."); return; }
-      if (!t.fixActive) { app.checkpoint(); t.fixActive = true; app.changed({ render: false }); }
+    const source = fixSource(t);
+    if (source?.fixRanges?.length && app.view === "arrange" && fixRow(source)) {
+      const ranges = source.fixRanges.filter(r => r.end !== undefined && !r.locked);
+      if (!ranges.length) { toast("Select an unlocked fix to record."); return; }
+      if (ranges.every(r => r.armed === undefined)) ranges[0].armed = true;
+      const window = fixWindow(source);
+      if (!window) { toast("Click a fix to select it for recording."); return; }
+      if (eng.playing) app.stop();
+      app.checkpoint();
+      prepareFixes(source);
+      t = fixRow(source)!;
+      t.fixActive = true;
       eng.mode = "arrange";
-    }
+      previousLoop = eng.loop;
+      eng.loop = source.fixMode && source.fixMode !== "stop" ? window : null;
+      eng.startBeat = window[0];
+      eng.punchTrack = source.id;
+      resetFixPasses();
+      if (!eng.loop) {
+        const leadOut = window[1];
+        stopTimer = globalThis.setInterval(() => { if (eng.playing && eng.beat >= leadOut) app.stop(); }, 10);
+      }
+      app.changed({ render: false });
+    } else if (t.fixSource) { toast("Mark a fix on the original row first."); return; }
     rec.on = rec.notes = keys.rec = true; rec.track = t.id; keys.checkpointed = false;
     if (app.view === "arrange" && !eng.playing) eng.mode = "arrange";
-    if (!eng.playing) app.play(undefined, recPrefs.countBeats); else app.render();
+    if (!eng.playing) app.play(eng.punchTrack ? eng.startBeat : undefined, recPrefs.countBeats); else app.render();
     toast("Recording notes. Play the keys, pads or a MIDI keyboard.");
     return;
   }
@@ -109,6 +130,13 @@ export function monitor(t: Track) {
 export async function finishRecord() {
   if (!rec.on) return;
   rec.on = false;
+  if (app.engine.punchTrack) {
+    allNotesOff();
+    clearInterval(stopTimer);
+    app.engine.punchTrack = undefined;
+    app.engine.loop = previousLoop;
+    resetFixPasses();
+  }
   if (rec.notes) { keys.rec = false; rec.notes = false; app.render(); return; }
   const tk = take, t = app.project.tracks.find((x) => x.id === rec.track);
   take = null;

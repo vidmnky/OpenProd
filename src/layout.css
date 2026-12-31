@@ -227,3 +227,8 @@ main.closed { grid-template-rows: minmax(0, 1fr) auto; }
 .fix-band { position: absolute; inset-block: 0; background: #41d5b533; border-inline: 2px solid #60dfbf; pointer-events: none; z-index: 3; }
 .fix-pin { position: absolute; top: 0; width: 32px; height: 28px; border: 1px solid #aaf2dd; border-radius: 14px; background: #195c50; color: white; cursor: ew-resize; touch-action: none; z-index: 4; }
 .fix-pin.end { transform: translateX(-100%); bottom: 0; top: auto; }
+
+.fix-band.fix-selectable { pointer-events: auto; cursor: pointer; }
+.fix-band.armed { background: #4cd9b04d; outline: 1px solid #61efca; outline-offset: -2px; }
+.fix-band.locked { background: repeating-linear-gradient(135deg,#66ccaa55 0 3px,transparent 3px 9px); }
+.fix-loop-pin { position: absolute; top: 0; z-index: 6; height: 24px; color: #092d24; background: #76edc5; border: 0; border-radius: 4px; touch-action: none; cursor: ew-resize; }

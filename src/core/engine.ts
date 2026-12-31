@@ -110,6 +110,9 @@ export class Engine {
   private timer: Worker | null = null;
   private clockScheduled = 0;
   private anchored = new Set<string>();
+  punchTrack?: string;
+  private wraps = 0;
+  get audiblePass() { return this.wraps - Number(this.wraps > 0 && this.ctx.currentTime < this.startTime); }
   private wrapFrom = 0; // the loop end the transport is about to jump back from
   private fxBpm = 0;
   private arps = new Map<string, LiveArp>();
@@ -360,6 +363,7 @@ export class Engine {
     this.startTime = at ?? this.ctx.currentTime + 0.06;
     this.scheduledTo = fromBeat;
     this.wrapFrom = 0;
+    this.wraps = 0;
     this.fxBpm = 0;
     this.clockScheduled = fromBeat;
     this.anchored.clear();
@@ -503,8 +507,9 @@ export class Engine {
     if (!this.playing) return;
     const toBeat = this.beatAt(this.ctx.currentTime + LOOKAHEAD);
     if (toBeat <= this.scheduledTo) return;
+    const wraps = this.wraps;
     this.scheduleSpan(this.scheduledTo, toBeat);
-    this.scheduledTo = toBeat;
+    if (this.wraps === wraps) this.scheduledTo = toBeat;
   }
 
   // Schedules every note that starts in [from, to) beats. Used live and for offline renders.
@@ -539,13 +544,15 @@ export class Engine {
 
     if (this.mode === "arrange" && this.loop) {
       const [ls, le] = this.loop;
-      if (from < le && to > le) {
+      if (from <= le && to > le) {
         this.scheduleSpan(from, le, only);
         // Jump: rebase so the transport continues at the loop start.
         const t = this.timeOf(le);
         this.startBeat = ls;
         this.startTime = t;
         this.wrapFrom = le;
+        this.wraps++;
+        this.countIn = -Infinity;
         this.scheduledTo = ls;
         this.anchored.clear();
         this.fresh = true;
@@ -565,7 +572,8 @@ export class Engine {
         const source = t.fixSource ? p.tracks.find(track => track.id === t.fixSource) : t;
         if (source?.fixRanges?.length) {
           const active = t.fixSource ? t.fixActive : p.tracks.some(track => track.fixSource === t.id && track.fixActive);
-          const ranges = source.fixRanges;
+          const ranges = source.fixRanges.filter(r => r.takes === undefined ||
+            !!r.chosen || (this.punchTrack === source.id && r.armed && !r.locked));
           const inside = ranges.some(r => r.end !== undefined && from >= r.start && from < r.end);
           const gain = ch.fixGate.gain;
           const level = (marked: boolean) => Number(!active || (t.fixSource ? marked : !marked));
@@ -578,6 +586,7 @@ export class Engine {
         }
         if (t.auto?.length) this.automate(ch, from, to);
         for (const pl of t.lane) {
+          if (t.fixSource && this.punchTrack === source?.id && source?.fixRanges?.some(r => r.armed && !r.locked && r.takes?.includes(pl.clip))) continue;
           const clip = clipOf(t, pl.clip), origin = pl.start - (pl.off ?? 0);
           if (clip?.audio) this.clipAudio(ch, clip, origin, pl.start, pl.start + pl.len, from, to);
           else if (clip) this.clipNotes(ch, clip, origin, pl.start, pl.start + pl.len, from, to);

@@ -1,4 +1,5 @@
-import { recPrefs } from "./recording.ts";
+import { fixTarget } from "./fixTakes.ts";
+import { rec, recPrefs, toggleRecord } from "./recording.ts";
 import { app } from "./app.ts";
 import { barAt, barLen, floorBar } from "../core/time.ts";
 import { button, fit, h, icon, live, select } from "./dom.ts";
@@ -9,7 +10,7 @@ import { drawRiver, endUserNote, isSounding, onVizNote, pushNote, viz } from "./
 // One place for every way of playing notes: the on-screen keyboard, the computer keyboard and MIDI input.
 // Notes are held until released, the sustain pedal holds them longer, and record writes them into a clip.
 
-type Held = { track: string; rec?: { clip: Clip; note: Note; start: number } };
+type Held = { track: string; rec?: { clip: Clip; note: Note; start: number; fixPass?: number } };
 const held = new Map<number, Held>();
 const sustained = new Set<number>();
 const listeners = new Set<() => void>();
@@ -42,19 +43,7 @@ function recordTarget(trackId: string): { clip: Clip; start: number } | null {
   const t = app.project.tracks.find((x) => x.id === trackId);
   if (!t || t.code !== undefined || t.instrument.type === "audio") return null;
   if (t.fixSource) {
-    const beat = eng.beat;
-    const range = app.project.tracks.find(track => track.id === t.fixSource)?.fixRanges?.find(r => r.end !== undefined && beat >= r.start && beat < r.end);
-    if (!range || range.end === undefined) return null;
-    if (!keys.checkpointed) { app.checkpoint(); keys.checkpointed = true; }
-    let placement = t.lane.find(pl => pl.start === range.start && pl.len === range.end! - range.start);
-    let clip = t.pool?.find(c => c.id === placement?.clip);
-    if (!clip) {
-      clip = newClip("Fix", range.end - range.start, t.hue);
-      placement = { clip: clip.id, start: range.start, len: clip.len };
-      (t.pool ??= []).push(clip); t.lane.push(placement);
-      app.changed();
-    }
-    return { clip, start: range.start };
+    return fixTarget(t, eng.beat);
   }
   if (eng.mode === "arrange") return timelineTarget(t);
   const s = eng.slot(trackId);
@@ -100,7 +89,7 @@ export function noteOn(pitch: number, vel = keys.vel) {
   if (pitch < 0 || pitch > 127 || !app.engine) return;
   if (held.has(pitch)) noteOff(pitch, true);
   if (sustained.has(pitch)) { app.engine.noteOff(heldTrack.get(pitch) ?? app.selTrack, pitch); sustained.delete(pitch); }
-  const track = app.selTrack;
+  const track = rec.notes && app.engine.punchTrack ? rec.track : app.selTrack;
   app.engine.noteOn(track, pitch, vel);
   heldTrack.set(pitch, track);
   pushNote({ track, pitch, vel, time: app.ctx.currentTime, dur: 1e6, hue: app.track?.hue ?? 160, user: true });
@@ -109,10 +98,10 @@ export function noteOn(pitch: number, vel = keys.vel) {
   if (target) {
     const { clip, start } = target;
     let pos = Math.max(0, app.engine.beat - start) % clip.len;
-    if (keys.quant && !app.track?.fixSource) pos = (Math.round(pos / keys.quant) * keys.quant) % clip.len;
+    if (keys.quant && !app.engine.punchTrack) pos = (Math.round(pos / keys.quant) * keys.quant) % clip.len;
     const note: Note = { t: pos, d: keys.quant || 0.25, p: pitch, v: Math.round(vel * 100) / 100 };
     clip.notes.push(note);
-    h.rec = { clip, note, start: app.engine.beat };
+    h.rec = { clip, note, start: app.engine.beat, fixPass: app.engine.punchTrack ? app.engine.audiblePass : undefined };
   }
   held.set(pitch, h);
   notify();
@@ -128,7 +117,10 @@ export function noteOff(pitch: number, silent = false) {
   if (h.rec) {
     const len = app.engine.beat - h.rec.start;
     const d = keys.quant ? Math.max(keys.quant, Math.round(len / keys.quant) * keys.quant) : Math.max(1 / 16, len);
-    h.rec.note.d = Math.min(app.track?.fixSource ? Math.max(0.001, len) : d, h.rec.clip.len - (app.track?.fixSource ? h.rec.note.t : 0));
+    if (h.rec.fixPass !== undefined) {
+      const remaining = h.rec.clip.len - h.rec.note.t;
+      h.rec.note.d = app.engine.audiblePass === h.rec.fixPass ? Math.min(remaining, Math.max(0.001, len)) : remaining;
+    } else h.rec.note.d = Math.min(d, h.rec.clip.len);
     app.changed({ render: false });
   }
   if (keys.sustain) sustained.add(pitch);
@@ -215,7 +207,7 @@ export function keyboardDock(): HTMLElement {
       h("input", { type: "range", min: 0.05, max: 1, step: 0.01, value: keys.vel, oninput: (e: Event) => { keys.vel = Number((e.target as HTMLInputElement).value); } })),
     button("Sustain", () => { setSustain(!keys.sustain); app.render(); }, { class: `xs ${keys.sustain ? "on" : ""}`, title: "Hold notes after release. A sustain pedal (CC 64) works too" }),
     h("span", { class: "grow" }),
-    button(h("span", null, icon("rec"), keys.rec ? "Recording" : "Record"), () => { keys.rec = !keys.rec; keys.checkpointed = false; if (keys.rec && !app.engine.playing) app.play(undefined, recPrefs.countBeats); app.render(); },
+    button(h("span", null, icon("rec"), keys.rec ? "Recording" : "Record"), () => { if (app.track?.fixSource || app.track?.fixRanges?.length) { toggleRecord(); return; } keys.rec = !keys.rec; keys.checkpointed = false; if (keys.rec && !app.engine.playing) app.play(undefined, recPrefs.countBeats); app.render(); },
       { class: `xs rec ${keys.rec ? "on" : ""}`, title: "Record what you play into the clip that is playing on this track, or into a new 4 bar clip" }),
     select(String(keys.quant), [["0", "Free"], ["0.25", "1/16"], ["0.5", "1/8"], ["1", "1/4"]], (v) => { keys.quant = Number(v); }, "xs"),
     button(icon("x"), () => toggleKeys(), { class: "xs ghost", title: "Hide the keyboard" }));
