@@ -232,3 +232,14 @@ main.closed { grid-template-rows: minmax(0, 1fr) auto; }
 .fix-band.armed { background: #4cd9b04d; outline: 1px solid #61efca; outline-offset: -2px; }
 .fix-band.locked { background: repeating-linear-gradient(135deg,#66ccaa55 0 3px,transparent 3px 9px); }
 .fix-loop-pin { position: absolute; top: 0; z-index: 6; height: 24px; color: #092d24; background: #76edc5; border: 0; border-radius: 4px; touch-action: none; cursor: ew-resize; }
+
+.app:not(.recording) .playhead { pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.app:not(.recording) .playhead::before { content: ""; position: absolute; inset: 0 -6px; }
+.app:not(.recording) .playhead::after { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: var(--text); }
+
+.fix-band.fix-selectable { cursor: grab; touch-action: none; }
+.fix-band.fix-selectable:active { cursor: grabbing; }
+.fix-band.edit-selected { outline: 2px solid var(--text); outline-offset: -2px; }
+
+.ruler-playhead { display: none; position: absolute; bottom: 0; left: -7px; width: 15px; height: 12px; background: var(--text); clip-path: polygon(0 0,100% 0,100% 40%,50% 100%,0 40%); z-index: 7; cursor: ew-resize; touch-action: none; }
+.recording .ruler-playhead { pointer-events: none; }

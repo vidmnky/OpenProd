@@ -23,9 +23,9 @@ import { clearAreas, comboOf, findKey } from "./ui/actions.ts";
 import { hints, shell } from "./ui/shell.ts";
 import { studioActions } from "./ui/studio.ts";
 import { finishRecord } from "./ui/recording.ts";
-import { markFix } from "./ui/arrange.ts";
+import { fixGesture, markFix } from "./ui/arrange.ts";
 import { addTrack } from "./ui/session.ts";
-import { demoProject } from "./core/project.ts";
+import { demoProject, type Track } from "./core/project.ts";
 import { position } from "./core/time.ts";
 import { openBook } from "./io/songs.ts";
 import { layout } from "./ui/layout.ts";
@@ -57,14 +57,21 @@ function render() {
 // Computer keyboard as a piano for the selected track: A W S E D F T G Y H U J K, Z and X for octave.
 const PIANO = "awsedftgyhujkolp;";
 const held = new Map<string, number>();
+let pendingFix: { track: Track; beat: number } | undefined;
+window.addEventListener("blur", () => { fixGesture.held = false; pendingFix = undefined; });
 function keys(e: KeyboardEvent) {
   const tgt = e.target as HTMLElement;
   if (tgt.closest("input:not([type=range]):not([type=checkbox]), textarea, select, dialog, [contenteditable]")) return;
   if (e.key === " " && tgt.closest(".song-bar button, .mode-btn, .modal button, .views button, .bench button")) return;
   if (simple.active && e.key === " " && tgt.closest("button")) return;
   const combo = comboOf(e), a = findKey(combo);
-  if (combo === "d" && app.view === "arrange" && app.engine.playing && !kbd.rec && !simple.active) {
-    if (e.repeat || markFix()) { e.preventDefault(); return; }
+  if (combo === "d" && app.view === "arrange" && !kbd.rec && !simple.active) {
+    if (!e.repeat) { fixGesture.held = true; fixGesture.dragged = false; }
+    const track = app.track;
+    if (app.engine.playing && track?.instrument.type === "synth" && !track.fixSource && track.code === undefined) {
+      if (!e.repeat) pendingFix = { track, beat: Math.max(0, app.engine.beat) };
+      e.preventDefault(); return;
+    }
   }
   if (a && (!simple.active || combo.startsWith("mod+") || combo === "space")) { if (e.repeat && a.bare) return; e.preventDefault(); a.run(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey || simple.active || app.view === "dj") return;
@@ -77,6 +84,12 @@ function keys(e: KeyboardEvent) {
   }
 }
 function keysUp(e: KeyboardEvent) {
+  if (e.key.toLowerCase() === "d") {
+    const tap = pendingFix;
+    pendingFix = undefined;
+    fixGesture.held = false;
+    if (tap && !fixGesture.dragged && app.project.tracks.includes(tap.track)) markFix(tap.track, tap.beat);
+  }
   if (e.key === "Tab") { setSustain(false); return; }
   const k = e.key.toLowerCase(), p = held.get(k);
   if (p !== undefined) { held.delete(k); noteOff(p); }

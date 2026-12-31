@@ -1,3 +1,4 @@
+import { recPrefs } from "./recording.ts";
 import { app } from "./app.ts";
 import { newClip, type Clip, type FixRange, type Track } from "../core/project.ts";
 
@@ -34,7 +35,7 @@ export function fixWindow(source: Track): [number, number] | undefined {
   if (!ranges?.length) return;
   const first = ranges[0], last = ranges[ranges.length - 1];
   const end = source.fixMode === "song" ? Math.max(app.arrangementBeats(), last.end!) : last.end! + 2;
-  const start = Math.min(source.fixStart ?? Math.max(0, first.start - 2), first.start);
+  const start = Math.min(source.fixStart ?? Math.max(0, first.start - recPrefs.leadInBeats), first.start);
   return [start, end];
 }
 

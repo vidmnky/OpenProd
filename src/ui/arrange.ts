@@ -2,8 +2,10 @@ import { chooseTake, fixRow, fixSource, fixWindow, prepareFixes } from "./fixTak
 import { synthSoundItems } from "./browser.ts";
 import { safeHue } from "./theme.ts";
 import { whoIsOn } from "./together.ts";
+import { pluginDialog } from "./plugins.ts";
+import { applyChain } from "./devices.ts";
 import { app } from "./app.ts";
-import { button, h, icon, select, toast } from "./dom.ts";
+import { button, h, icon, pickFile, select, toast } from "./dom.ts";
 import { addTrack, trackKind } from "./session.ts";
 import { clipOf, newClip, uid, unroll, type AutoLane, type AutoTarget, type Clip, type FixRange, type Placement, type Track } from "../core/project.ts";
 import { autoSpec, targetsFor, tidy } from "../core/automation.ts";
@@ -16,13 +18,33 @@ import { drawWave } from "./wave.ts";
 import { ask, popMenu } from "./menu.ts";
 import { editArea, keyOf, showKey } from "./actions.ts";
 import { layout } from "./layout.ts";
-import { importAudio, rec } from "./recording.ts";
+import { importAudio, rec, recPrefs, startRecord, stopForLoopChange } from "./recording.ts";
 
 let fitted = -1; // the opened song that was last zoomed to fit
 export const view = { zoom: 24, snap: Number(localStorage.getItem("openprod-snap") ?? 1), follow: true }; // px per beat, beats
 const SNAPS: [string, string][] = [["4", "Bar"], ["1", "Beat"], ["0.5", "1/8"], ["0.25", "1/16"], ["0", "Off"]];
 const showAuto = new Set<string>();
 const autoTarget = new Map<string, AutoTarget>();
+let pickedRow: Track | undefined;
+let pickedFix: { source: Track; range: FixRange } | undefined;
+function selectFix(source: Track, range: FixRange) {
+  picked.clear();
+  pickedRow = undefined;
+  pickedFix = { source, range };
+}
+function deleteFix(source: Track, range: FixRange) {
+  const ranges = source.fixRanges;
+  if (!ranges?.includes(range) || rec.on) return;
+  app.checkpoint();
+  prepareFixes(source);
+  const ids = new Set(range.takes);
+  chooseTake(source, range);
+  const row = fixRow(source);
+  if (row?.pool) row.pool = row.pool.filter(c => !ids.has(c.id) || row.slots.includes(c) || row.lane.some(pl => pl.clip === c.id));
+  source.fixRanges = ranges.filter(r => r !== range);
+  pickedFix = undefined;
+  app.changed({ audio: true });
+}
 export const picked = new Set<Placement>();
 let board: { track: number; from: string; start: number; pl: Placement; clip: Clip }[] = [];
 
@@ -71,32 +93,130 @@ export function arrangeView(): HTMLElement {
   // Below the last track: drop audio here for a new track.
   const more = h("div", { class: "lane-more" }, p.tracks.length ? null : emptyTimeline());
   dropFiles(more, () => undefined);
+  audioImportMenu(more);
   canvas.append(more);
   for (const m of p.markers ?? []) canvas.append(h("div", { class: "mark-line", style: `left:${m.beat * zoom}px` }));
   const head = h("div", { class: "playhead" });
   canvas.append(head);
+  const grip = h("div", { class: "ruler-playhead", title: "Drag the playhead" });
+  grip.ondblclick = e => e.stopPropagation();
+  ruler.append(grip);
+  let drag: { id: number; offset: number; x: number; dirty: boolean } | undefined;
+  const source = fixSource();
+  const pending = source?.fixRanges?.find(r => r.end === undefined);
+  const sourceLane = lanes.find(l => l.t === source)?.el;
+  let preview: HTMLElement | undefined;
+  let endBeat: number | undefined;
+  let downX = 0;
+  if (pending) head.classList.add("pending-fix");
+  const moveHead = () => {
+    if (!drag?.dirty || rec.on) return;
+    drag.dirty = false;
+    const beat = (drag.x - canvas.getBoundingClientRect().left) / zoom - drag.offset;
+    const target = Math.min(beats, Math.max(0, beat));
+    eng.seekTimeline(target);
+    if (pending && sourceLane && (preview || Math.abs(drag.x - downX) >= 3)) {
+      endBeat = target;
+      if (!preview) { preview = h("div", { class: "fix-band" }); sourceLane.append(preview); }
+      preview.style.left = Math.min(target, pending.start) * zoom + "px";
+      preview.style.width = Math.abs(target - pending.start) * zoom + "px";
+    }
+  };
+  const openPin = sourceLane?.querySelector<HTMLElement>(".fix-pin.pending");
+  for (const handle of openPin ? [head, grip, openPin] : [head, grip]) {
+    handle.onpointerdown = e => {
+      if (e.button !== 0 || rec.on || drag) return;
+      e.preventDefault(); e.stopPropagation();
+      downX = e.clientX;
+      handle.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, offset: (e.clientX - canvas.getBoundingClientRect().left) / zoom - (handle === openPin ? pending!.start : eng.beat),
+        x: e.clientX, dirty: false };
+    };
+    handle.onpointermove = e => {
+      if (drag?.id !== e.pointerId) return;
+      drag.x = e.clientX; drag.dirty = true;
+    };
+    handle.onpointerup = e => {
+      if (drag?.id !== e.pointerId) return;
+      if (drag.x !== e.clientX) { drag.x = e.clientX; drag.dirty = true; }
+      moveHead(); drag = undefined;
+      if (source && pending && endBeat !== undefined) closeFix(source, pending, endBeat);
+      preview?.remove(); preview = undefined; endBeat = undefined;
+    };
+    handle.onlostpointercapture = () => { drag = undefined; preview?.remove(); preview = undefined; endBeat = undefined; };
+  }
 
   const scroller = h("div", { class: "arr-scroll" }, ruler, canvas);
   const body = h("div", { class: "arr-body" }, scroller);
-  scroller.addEventListener("scroll", () => { heads.scrollTop = scroller.scrollTop; });
+  let panning = false;
+  scroller.addEventListener("pointerdown", e => {
+    const target = e.target as HTMLElement;
+    if (e.button || e.shiftKey || fixGesture.held || !target.matches(".lane, .lanes, .lane-more, .arr-scroll")) return;
+    if (target === scroller && e.clientY >= scroller.getBoundingClientRect().top + scroller.clientHeight) return;
+    e.stopPropagation();
+    const x = e.clientX, initial = scroller.scrollLeft;
+    const lane = lanes.find(item => item.el === target);
+    target.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId || (!panning && Math.abs(ev.clientX - x) < 4)) return;
+      panning = true;
+      scroller.scrollLeft = initial + x - ev.clientX;
+    };
+    const cleanup = () => {
+      scroller.removeEventListener("pointermove", move);
+      scroller.removeEventListener("pointerup", finish);
+      scroller.removeEventListener("lostpointercapture", cleanup);
+      panning = false;
+    };
+    const finish = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      move(ev);
+      const moved = panning;
+      cleanup();
+      if (moved) {
+        if (eng.playing && view.follow) { view.follow = false; app.render(); }
+      } else if (lane) {
+        pickedRow = undefined; picked.clear(); app.selTrack = lane.t.id;
+        if (!eng.playing) { eng.mode = "arrange"; eng.startBeat = Math.max(0, snapTo((x - canvas.getBoundingClientRect().left) / zoom, false, Math.floor)); }
+        app.render();
+      }
+    };
+    scroller.addEventListener("pointermove", move);
+    scroller.addEventListener("pointerup", finish);
+    scroller.addEventListener("lostpointercapture", cleanup);
+  }, true);
+  const syncTrackNames = () => {
+    heads.scrollTop = scroller.scrollTop;
+    // The drop area and horizontal scrollbar can extend past the last track.
+    // Give the names the same scrolling room, including after a panel resize.
+    const shortfall = scroller.scrollTop - heads.scrollTop;
+    if (shortfall > 0.5) {
+      heads.style.paddingBottom = (parseFloat(getComputedStyle(heads).paddingBottom) + Math.ceil(shortfall)) + "px";
+      heads.scrollTop = scroller.scrollTop;
+    }
+  };
+  scroller.addEventListener("scroll", syncTrackNames);
   heads.addEventListener("wheel", (e) => { scroller.scrollTop += e.deltaY; }, { passive: true });
   scroller.addEventListener("wheel", (e) => {
-    if (!e.ctrlKey && !e.metaKey) return;
+    if (!e.deltaY) return;
     e.preventDefault();
     const x = e.clientX - scroller.getBoundingClientRect().left;
     zoomBy(e.deltaY < 0 ? 1.15 : 0.87, x);
   }, { passive: false });
   const tick = () => {
     if (!head.isConnected) return;
+    moveHead();
     const on = eng.mode === "arrange", x = eng.beat * zoom;
-    head.style.display = on ? "block" : "none";
-    head.style.transform = `translateX(${x}px)`;
+    for (const part of [head, grip]) {
+      part.style.display = on ? "block" : "none";
+      part.style.transform = `translateX(${Math.max(0, x)}px)`;
+    }
     // Turn the page when the playhead reaches the edge.
-    if (on && eng.playing && view.follow) { const s = scroller.scrollLeft, w = scroller.clientWidth; if (x > s + w * 0.92 || x < s) scroller.scrollLeft = Math.max(0, x - w * 0.12); }
+    if (on && eng.playing && view.follow && !drag && !panning) { const s = scroller.scrollLeft, w = scroller.clientWidth; if (x > s + w * 0.92 || x < s) scroller.scrollLeft = Math.max(0, x - w * 0.12); }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  requestAnimationFrame(() => { heads.scrollTop = scroller.scrollTop; });
+  requestAnimationFrame(syncTrackNames);
   if (fitted !== app.opened && app.arrangementBeats()) requestAnimationFrame(() => {
     if (!scroller.isConnected || fitted === app.opened) return;
     fitted = app.opened;
@@ -117,7 +237,16 @@ export function arrangeView(): HTMLElement {
     button(h("span", null, "Follow"), () => { view.follow = !view.follow; app.render(); }, { class: `sm ghost ${view.follow ? "on" : ""}`, title: "Scroll along while the song plays" }),
     h("div", { class: "zoomer" }, button("-", () => zoomBy(0.75), { class: "xs ghost", title: "Zoom out" }), button("Fit", () => { fit(1, 160); app.render(); }, { class: "xs ghost", title: "Show the whole song" }), button("+", () => zoomBy(1.33), { class: "xs ghost", title: "Zoom in (Ctrl + scroll)" })));
   const root = h("div", { class: `view-arrange lanes-${layout.lanes}` }, tools, h("div", { class: "arr" }, heads, body));
-  editArea("arrange", { copy: copyPicked, cut: () => { copyPicked(); deletePicked(); }, paste, all: () => { for (const t of p.tracks) for (const pl of t.lane) picked.add(pl); app.render(); }, delete: deletePicked, duplicate: duplicatePicked, split: splitPicked, none: () => { picked.clear(); app.render(); } }, root);
+  root.addEventListener("pointerdown", () => { pickedRow = undefined; pickedFix = undefined; }, true);
+  editArea("arrange", { copy: copyPicked, cut: () => { copyPicked(); deletePicked(); }, paste, all: () => { for (const t of p.tracks) for (const pl of t.lane) picked.add(pl); app.render(); }, delete: () => {
+    if (pickedFix && fixSource() === pickedFix.source && pickedFix.source.fixRanges?.includes(pickedFix.range)) {
+      deleteFix(pickedFix.source, pickedFix.range);
+    } else if (pickedRow && app.track === pickedRow && !picked.size) {
+      const row = pickedRow;
+      pickedRow = undefined;
+      deleteTrack(row);
+    } else deletePicked();
+  }, duplicate: duplicatePicked, split: splitPicked, none: () => { pickedFix = undefined; pickedRow = undefined; picked.clear(); app.render(); } }, root);
   return root;
 }
 
@@ -155,7 +284,7 @@ function rulerEl(beats: number) {
   ruler.append(...barNumbers(beats, zoom));
   const source = fixSource();
   if (source?.fixRanges?.some(r => r.end !== undefined)) {
-    const initial = fixWindow(source)?.[0] ?? source.fixStart ?? Math.max(0, source.fixRanges[0].start - 2);
+    const initial = fixWindow(source)?.[0] ?? source.fixStart ?? Math.max(0, source.fixRanges[0].start - recPrefs.leadInBeats);
     const pin = h("button", { class: "fix-loop-pin", title: "Drag loop start", "aria-label": "Loop start pin", style: `left:${initial * zoom}px` }, "⚑");
     pin.ondblclick = event => event.stopPropagation();
     pin.onpointerdown = event => {
@@ -218,13 +347,13 @@ function rulerEl(beats: number) {
   return ruler;
 }
 
-export function seek(beat: number) {
+export function seek(beat: number, leadBeats = 0) {
   const eng = app.engine, was = eng.playing;
   if (rec.on) return;
   if (was) app.stop();
   eng.mode = "arrange";
   eng.startBeat = Math.max(0, beat);
-  if (was) app.play(eng.startBeat); else app.render();
+  if (was) app.play(eng.startBeat, leadBeats); else app.render();
 }
 
 function addMarker(beat: number) {
@@ -236,11 +365,11 @@ function addMarker(beat: number) {
   });
 }
 
-function makeFixRow(source: Track) {
+function makeFixRow(source: Track, checkpoint = true) {
   const tracks = app.project.tracks;
   const existing = tracks.find(t => t.fixSource === source.id);
   if (existing) { app.selTrack = existing.id; app.render(); return; }
-  app.checkpoint();
+  if (checkpoint) app.checkpoint();
   const fix: Track = { ...structuredClone(source), id: uid("t"), name: "This One Fix",
     fixSource: source.id, fixRanges: undefined, fixActive: false, lane: [], pool: [],
     slots: source.slots.map(() => null), auto: undefined, mute: false };
@@ -250,20 +379,32 @@ function makeFixRow(source: Track) {
   app.changed({ rebuild: fix });
 }
 
-export function markFix() {
-  const source = app.track;
+export const fixGesture = { held: false, dragged: false };
+function closeFix(source: Track, range: FixRange, beat: number) {
+  const ranges = source.fixRanges!;
+  const start = Math.min(range.start, beat), end = Math.max(range.start, beat);
+  if (end === start) return;
+  if (ranges.some(r => r !== range && start < (r.end ?? r.start) && end > r.start)) {
+    toast("Choose a section outside the existing fix."); return;
+  }
+  app.checkpoint();
+  Object.assign(range, { start, end, armed: !ranges.some(r => r !== range && r.armed), takes: [] });
+  ranges.sort((a, b) => a.start - b.start);
+  app.changed();
+}
+
+export function markFix(source = app.track, beat = Math.max(0, app.engine.beat)) {
   if (!source || source.fixSource || source.instrument.type !== "synth" || source.code !== undefined) return false;
   if (!fixRow(source)) makeFixRow(source);
   const ranges = source.fixRanges ??= [];
-  const beat = Math.max(0, app.engine.beat);
   const open = ranges.find(r => r.end === undefined);
   if (open && beat <= open.start) { toast("Place the end after the start"); return true; }
-  if (ranges.some(r => r.end !== undefined && beat >= r.start && (open?.start ?? beat) < r.end)) {
+  if (open) { closeFix(source, open, beat); return true; }
+  if (ranges.some(r => r.end !== undefined && beat >= r.start && beat < r.end)) {
     toast("Choose a point outside the existing fix section"); return true;
   }
   app.checkpoint();
-  if (open) { open.end = beat; open.armed = !ranges.some(r => r !== open && r.armed); open.takes = []; }
-  else ranges.push({ start: beat });
+  ranges.push({ start: beat });
   ranges.sort((a, b) => a.start - b.start);
   app.changed();
   return true;
@@ -286,8 +427,12 @@ function fixMenu(e: MouseEvent, source: Track, range: FixRange) {
     { label: "Original", run: () => finish(() => { range.locked = false; chooseTake(source, range); }) },
     "line",
     { label: range.armed ? "Remove from recording" : "Select for recording", run: () => finish(() => { range.locked = false; range.armed = !range.armed; }) },
-    { label: "Stop after this fix", run: () => finish(() => { alone(); range.locked = false; source.fixMode = "stop"; source.fixStart = Math.max(0, range.start - 2); }) },
-    { label: "Loop this fix", run: () => finish(() => { alone(); range.locked = false; source.fixMode = "section"; source.fixStart = Math.max(0, range.start - 2); }) },
+    { label: "Stop after this fix", run: () => finish(() => { alone(); range.locked = false; source.fixMode = "stop"; delete source.fixStart; }) },
+    { label: "Loop this fix", run: async () => {
+      if (!await stopForLoopChange()) return;
+      finish(() => { alone(); range.locked = false; source.fixMode = "section"; delete source.fixStart; });
+      await startRecord();
+    } },
     { label: "Till end of song", run: () => finish(() => { source.fixMode = "song"; if (!range.locked) range.armed = true; }) },
   ]);
 }
@@ -298,16 +443,56 @@ function drawFixRanges(lane: HTMLElement, track: Track) {
   ranges.forEach((range, index) => {
     const band = h("div", { class: "fix-band" });
     lane.append(band);
+    if (source) {
+      band.dataset.fixBox = source.id + "/" + index;
+      band.classList.toggle("edit-selected", pickedFix?.range === range);
+    }
     if (source && range.end !== undefined) {
       band.classList.add("fix-selectable");
       band.classList.toggle("armed", !!range.armed);
       band.classList.toggle("locked", !!range.locked);
       band.title = `Fix ${index + 1}${range.locked ? " (locked)" : ""}. Click to select, Ctrl-click to add, right-click for takes and looping.`;
-      band.onpointerdown = e => e.stopPropagation();
+      let suppressClick = false;
+      band.onpointerdown = e => {
+        e.stopPropagation();
+        if (e.button || rec.on) return;
+        selectFix(source, range);
+        const x = e.clientX, start = range.start, end = range.end!;
+        const min = (ranges[index - 1]?.end ?? ranges[index - 1]?.start ?? 0) - start;
+        const max = (ranges[index + 1]?.start ?? Infinity) - end;
+        const mirrors = document.querySelectorAll<HTMLElement>(`[data-fix-box="${CSS.escape(source.id + "/" + index)}"]`);
+        let offset = 0, moved = false;
+        band.setPointerCapture(e.pointerId);
+        band.onpointermove = ev => {
+          if (!moved && Math.abs(ev.clientX - x) < 3) return;
+          moved = true;
+          offset = Math.max(min, Math.min(max, (ev.clientX - x) / view.zoom));
+          for (const el of mirrors) el.style.transform = `translateX(${offset * view.zoom}px)`;
+        };
+        band.onpointerup = ev => {
+          if (ev.button || !moved) return;
+          suppressClick = true;
+          if (offset) {
+            app.checkpoint();
+            prepareFixes(source);
+            range.start = start + offset; range.end = end + offset;
+            if (range.chosen) chooseTake(source, range, range.chosen);
+          }
+          app.selTrack = source.id;
+          if (offset) app.changed({ audio: true }); else app.render();
+        };
+        band.onlostpointercapture = () => {
+          band.onpointermove = null; band.onpointerup = null;
+          for (const el of mirrors) el.style.transform = "";
+        };
+      };
       band.ondblclick = e => e.stopPropagation();
       band.onclick = e => {
         e.stopPropagation();
-        if (rec.on || range.locked) return;
+        if (rec.on || suppressClick) return;
+        selectFix(source, range);
+        app.selTrack = source.id;
+        if (range.locked) { app.render(); return; }
         app.checkpoint();
         if (e.ctrlKey || e.metaKey) range.armed = !range.armed;
         else { for (const r of ranges) r.armed = r === range; }
@@ -324,8 +509,12 @@ function drawFixRanges(lane: HTMLElement, track: Track) {
     for (const edge of ["start", "end"] as const) {
       const initial = range[edge];
       if (initial === undefined) continue;
-      const pin = h("button", { class: "fix-pin " + edge, title: "Drag the " + edge + " marker. Hold Shift for fine timing.", "aria-label": "Fix " + (index + 1) + " " + edge }, edge === "start" ? "▶" : "◀");
+      const pin = h("button", { class: "fix-pin " + edge + (range.end === undefined ? " pending" : ""), title: "Drag the " + edge + " marker. Hold Shift for fine timing.", "aria-label": "Fix " + (index + 1) + " " + edge }, edge === "start" ? "▶" : "◀");
       pin.style.left = initial * view.zoom + "px";
+      if (source) {
+        pin.dataset.fixBox = source.id + "/" + index;
+        pin.addEventListener("pointerdown", e => { if (!e.button && !rec.on) selectFix(source, range); }, true);
+      }
       lane.append(pin);
       pin.ondblclick = e => e.stopPropagation();
       if (source) pin.oncontextmenu = e => fixMenu(e, source, range);
@@ -350,7 +539,13 @@ function drawFixRanges(lane: HTMLElement, track: Track) {
 }
 
 function headEl(t: Track) {
-  const el = h("div", { class: `lane-head ${t.id === app.selTrack ? "sel" : ""}`, style: `--hue:${safeHue(t.hue)}`, "data-track": t.id, onclick: () => { app.selTrack = t.id; app.render(); } },
+  const el = h("div", { class: `lane-head ${t.id === app.selTrack ? "sel" : ""}`, style: `--hue:${safeHue(t.hue)}`, "data-track": t.id, onclick: (e: MouseEvent) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    picked.clear();
+    pickedRow = t;
+    app.selTrack = t.id;
+    app.render();
+  } },
     h("div", { class: "lh-text" }, h("div", { class: "tname", title: "Double-click to rename", ondblclick: () => ask("Track name", t.name, (v) => { app.checkpoint(); t.name = v; app.changed(); }) }, t.name), h("div", { class: "tkind" }, trackKind(t), ...whoIsOn(t.id))),
     h("div", { class: "row" },
       t.instrument.type === "audio" ? h("span", { class: `arm ${t.id === app.selTrack ? "on" : ""}`, title: "Selected audio tracks record when you press Record" }, icon("mic")) : null,
@@ -417,6 +612,18 @@ export function deleteTrack(t: Track) {
   app.changed({ rebuild: true });
 }
 
+function audioImportMenu(el: HTMLElement, t?: Track) {
+  el.addEventListener("contextmenu", e => {
+    if ((e.target as HTMLElement).closest(".block,.fix-selectable,.fix-pin")) return;
+    e.preventDefault();
+    const beat = Math.max(0, snapTo((e.clientX - el.getBoundingClientRect().left) / view.zoom, false, Math.floor));
+    popMenu(e.clientX, e.clientY, [{ label: "Import audio here…", run: async () => {
+      const files = await pickFile("audio/*", true);
+      await importAudio(files, { track: t, beat });
+    } }]);
+  });
+}
+
 function dropFiles(el: HTMLElement, track: () => Track | undefined) {
   el.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); el.classList.add("drop"); } });
   el.addEventListener("dragleave", () => el.classList.remove("drop"));
@@ -431,6 +638,47 @@ function dropFiles(el: HTMLElement, track: () => Track | undefined) {
 
 function laneEvents(lane: HTMLElement, t: Track) {
   dropFiles(lane, () => t);
+  audioImportMenu(lane, t.instrument.type === "audio" ? t : undefined);
+  lane.addEventListener("pointerdown", e => {
+    if (!fixGesture.held || e.button || rec.on || t.fixSource || t.code !== undefined || t.instrument.type !== "synth") return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    fixGesture.dragged = true;
+    const position = (x: number) => Math.max(0, (x - lane.getBoundingClientRect().left) / view.zoom);
+    const anchor = position(e.clientX);
+    const preview = h("div", { class: "fix-band" });
+    lane.append(preview);
+    lane.setPointerCapture(e.pointerId);
+    const move = (event: PointerEvent) => {
+      const beat = position(event.clientX);
+      preview.style.left = Math.min(anchor, beat) * view.zoom + "px";
+      preview.style.width = Math.abs(anchor - beat) * view.zoom + "px";
+    };
+    const cleanup = () => {
+      lane.removeEventListener("pointermove", move);
+      lane.removeEventListener("pointerup", finish);
+      lane.removeEventListener("lostpointercapture", cleanup);
+      preview.remove();
+    };
+    const finish = (event: PointerEvent) => {
+      cleanup();
+      if (Math.abs(event.clientX - e.clientX) < 3) return;
+      const beat = position(event.clientX), start = Math.min(anchor, beat), end = Math.max(anchor, beat);
+      const ranges = t.fixRanges ?? [];
+      if (ranges.some(r => start < (r.end ?? r.start) && end > r.start)) {
+        toast("Choose a section outside the existing fix."); return;
+      }
+      app.checkpoint();
+      if (!fixRow(t)) makeFixRow(t, false);
+      (t.fixRanges ??= []).push({ start, end, armed: !ranges.some(r => r.armed), takes: [] });
+      t.fixRanges.sort((a, b) => a.start - b.start);
+      app.selTrack = t.id;
+      app.changed();
+    };
+    lane.addEventListener("pointermove", move);
+    lane.addEventListener("pointerup", finish);
+    lane.addEventListener("lostpointercapture", cleanup);
+    move(e);
+  }, true);
   const beatAt = (x: number) => (x - lane.getBoundingClientRect().left) / view.zoom;
   lane.addEventListener("dblclick", (e) => {
     if ((e.target as HTMLElement).closest(".block") || t.code !== undefined) return;
@@ -557,10 +805,28 @@ function block(t: Track, pl: Placement, rows: Row[]) {
     const beat = snapTo((e.clientX - el.getBoundingClientRect().left) / view.zoom + pl.start, e.shiftKey);
     const shared = t.lane.filter((x) => x.clip === pl.clip).length > 1 || t.slots.some((c) => c?.id === pl.clip);
     popMenu(e.clientX, e.clientY, [
+      !!a && { label: "Vocal tuning…", run: () => { app.selTrack = t.id; app.selClip = pl.clip; app.detail = "clip"; layout.editor = true; app.render(); } },
+      !!a && { label: "Lead vocal cleanup", run: () => {
+        if (t.fx.length && !confirm(`Replace the effects on ${t.name} with the Lead vocal chain?`)) return;
+        app.selTrack = t.id; app.detail = "device"; layout.editor = true; applyChain(t, "Lead vocal");
+      } },
+      !!a && { label: "Add vocal plugin…", run: () => { app.selTrack = t.id; layout.editor = true; pluginDialog(); } },
       { label: "Split here", run: () => { app.checkpoint(); split(t, pl, beat); app.changed({ audio: true }); } },
       { label: "Duplicate", hint: showKey(keyOf("duplicate")), run: duplicatePicked },
       { label: "Copy", hint: showKey(keyOf("copy")), run: copyPicked },
-      { label: "Loop this", run: () => { app.engine.loop = [pl.start, pl.start + pl.len]; app.render(); } },
+      { label: "Loop this", run: async () => {
+        const recording = rec.on;
+        const playing = app.engine.playing;
+        if (!await stopForLoopChange()) return;
+        app.selTrack = t.id;
+        app.selClip = pl.clip;
+        app.engine.mode = "arrange";
+        app.engine.loop = [pl.start, pl.start + pl.len];
+        app.engine.startBeat = pl.start;
+        if (recording) await startRecord();
+        else if (playing) app.play(pl.start);
+        else app.render();
+      } },
       !!clip && { label: "Rename", run: () => ask("Clip name", clip.name, (v) => { app.checkpoint(); clip.name = v; app.changed(); }) },
       shared && { label: "Edit separately", hint: "own copy", run: () => { app.checkpoint(); app.selClip = makeUnique(t, pl)?.id ?? null; app.changed(); } },
       a ? { label: a.reverse ? "Play forward" : "Reverse", run: () => { app.checkpoint(); a.reverse = !a.reverse; app.changed({ audio: true }); } } : null,

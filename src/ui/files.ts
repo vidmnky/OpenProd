@@ -8,7 +8,7 @@ import { clipOf, demoProject, defaultSynth, newClip, newTrack } from "../core/pr
 import { encodeWav } from "../io/wav.ts";
 import { EXPORT_FORMATS, MIME, encodeAudio, extOf } from "../io/audio.ts";
 import { openHistory } from "./history.ts";
-import { audioIn, countInControl, measureDelay, recPrefs, saveRecPrefs } from "./recording.ts";
+import { audioIn, countInControl, leadInControl, measureDelay, recPrefs, saveRecPrefs } from "./recording.ts";
 import { exportPref, setExportFormat } from "./master.ts";
 import { addBufferToLibrary, openOutputs } from "./dj.ts";
 import { mainOutput } from "./djOutputs.ts";
@@ -201,6 +201,7 @@ function recordingSection() {
   return h("section", null, h("h3", null, "Recording"), h("p", { class: "muted sm" }, line),
     h("div", { class: "row gap" },
       countInControl(),
+      leadInControl(),
       recPrefs.measured === null ? h("label", null, "Fine tune (ms) ", h("input", { type: "number", class: "num-in", min: -200, max: 200, value: String(recPrefs.offset), onchange: (e: Event) => { recPrefs.offset = Math.min(200, Math.max(-200, Number((e.target as HTMLInputElement).value) || 0)); saveRecPrefs(); } })) : null,
       button("Measure the delay", async () => {
         toast("Playing five short clicks. Hold the microphone near the speaker.");

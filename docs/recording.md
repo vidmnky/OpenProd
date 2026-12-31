@@ -82,4 +82,8 @@ Search for **Tuner** (Ctrl+K). Play one string or sing one note. It shows the no
 
 An empty track offers effect chains in its device panel: **Lead vocal**, **Backing vocals**, **Acoustic guitar**, **Electric guitar** and more. They are ordinary effects that you can change.
 
+Play, Space and Record use the saved count-in when starting from stopped. Selecting None starts immediately.
+
 The live metronome defaults to on and the count-in defaults to four beats. OpenProd remembers your choices in this browser at this studio address. Turning the count-in back on restores the last positive beat count.
+
+Go to the start (Home) repeats the saved count-in when playback is running. Dragging the playhead seeks immediately. Valid custom lead-in values are saved as you type.

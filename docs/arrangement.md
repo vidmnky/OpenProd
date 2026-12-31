@@ -85,7 +85,21 @@ Select a synth row and press **D** at the start and end of a fix during timeline
 Press **R** to start with your count-in. By default the first marked section records once, with two beats of musical lead-in where available and two beats after the fix. Right-click the section or either endpoint to change the playback range.
 
 - **Stop after this fix** plays one pass.
-- **Loop this fix** repeats the phrase until you stop. Each pass with MIDI notes adds a separate take.
+- **Loop this fix** immediately starts recording the clicked fix with the saved count-in and repeats it until you stop. Choosing it on another fix switches the recording there. Each pass with MIDI notes adds a separate take.
 - **Till end of song** repeats from the flag on the top ruler through the song end. Only selected, unlocked sections accept notes. Drag the flag left to hear more of the song before the fixes.
 
 Right-click a section and choose a take to audition it with playback. **Use this fix** locks that take and removes the section from recording. Empty passes preserve the selected take. **Original** restores the original performance for that section. The fix row holds the replacement clips while the original clips remain editable.
+
+Click a track name and press **Delete** to remove the row. Click a clip block and press **Delete** to remove that block. **Ctrl+Z** restores the last deletion.
+
+In the small arrow menu beside the metronome, set **Song lead-in (beats)** to the amount of music you want before a fix. Zero starts at the fix. Playback starts at the beginning of the song if fewer beats are available. Changing this number resets the selected track’s loop-start flag to the calculated position. **Count-in** sets the number of metronome clicks before playback begins when recording.
+
+Hold **D** and drag left or right across a synth lane to mark a complete fix in one gesture, even with playback stopped. During playback, tapping **D** twice still marks the start and end. Scroll the wheel anywhere on the timeline, including the empty grid or ruler, to zoom around the pointer. The sound browser starts hidden; use **Sounds** in the navigation or press **B** to toggle it.
+
+During playback, drag the moving vertical playhead line left or right. Playback follows the drag and continues from the new position when you release.
+
+Left-drag the empty timeline grid to pan horizontally. Shift-drag empty track space to select blocks. Panning during playback turns Follow off so the view stays where you leave it. With one open fix marker, drag the vertical playhead across the section and release to finish the fix in either direction.
+
+Click the body of a fix box on either its original row or its fix row. Delete or Backspace removes that section and its takes; Ctrl+Z restores them. Drag the body to move both boundaries and the chosen take together. Drag an endpoint to resize.
+
+The playhead has a drag handle on the numbered ruler, above the automation lanes. Drag it while stopped or playing. Track automation and effect settings are saved with the song. Click A to hide the automation lane after editing.

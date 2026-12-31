@@ -22,3 +22,9 @@ A plugin is a program from another website. It can read and change everything Op
 - A plugin needs an internet connection the first time. Browsers may keep it for later.
 - The knobs of a plugin cannot be automated yet.
 - Some plugins act on notes a few milliseconds late in an export, because they do part of their work outside the audio thread.
+
+## Vocal effects in your local studio
+
+Right-click empty timeline space and choose **Import audio here…**. Right-click the imported waveform for **Vocal tuning…**, **Lead vocal cleanup**, or **Add vocal plugin…**. Tuning edits this clip. The cleanup chain and plugins process every clip on its track.
+
+To invent a sound with existing effects, start with Lead vocal cleanup and adjust the gate, equalizer and compressor in the device panel. To write a new processor, create a WAM 2 effect, serve its index.js and supporting files, and add its address as an Effect. For local development, files in public/plugins/my-vocal-effect/ are served at http://127.0.0.1:5173/plugins/my-vocal-effect/index.js. The host calls the default export’s createInstance(group, context, state), connects the returned audioNode, and uses getState and setState on that node to store its settings.

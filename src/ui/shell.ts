@@ -5,7 +5,7 @@ import { action, focusArea, keyOf, showKey } from "./actions.ts";
 import { arrangeView, trackItems } from "./arrange.ts";
 import { isBeat } from "./beat.ts";
 import { soundDesign } from "./bench.ts";
-import { browser, browserView } from "./browser.ts";
+import { browser, browserView, toggleBrowser } from "./browser.ts";
 import { codeView } from "./code.ts";
 import { customizePanel, customizeTab, type Tab } from "./customize.ts";
 import { deviceView } from "./devices.ts";
@@ -20,7 +20,7 @@ import { masterView } from "./master.ts";
 import { popMenu } from "./menu.ts";
 import { mixerView } from "./mixer.ts";
 import { openPalette } from "./palette.ts";
-import { rec, countInControl, toggleRecord } from "./recording.ts";
+import { rec, recPrefs, countInControl, leadInControl, toggleRecord } from "./recording.ts";
 import { SCALES, SCALE_LABEL } from "../core/scales.ts";
 import { sessionView } from "./session.ts";
 import { beatView, modeButton, simple } from "./simple.ts";
@@ -72,8 +72,8 @@ function transport() {
   bpm.addEventListener("wheel", (e) => { e.preventDefault(); setBpm(Math.round(eng.bpm) - Math.sign(e.deltaY), false); }, { passive: false });
   const keyName = p.key && p.key.scale !== "chromatic" ? `${ROOTS[p.key.root]} ${p.key.scale === "minor" ? "min" : p.key.scale === "major" ? "maj" : SCALE_LABEL[p.key.scale].slice(0, 6)}` : "Key";
   return h("div", { class: "transport", role: "group", "aria-label": "Playback" },
-    button(icon("start"), () => seek(0), { class: "tbtn ghost", title: `Go to the start (${showKey(keyOf("start"))})` }),
-    button(needle(eng.playing), () => (eng.playing ? app.stop() : app.play()), { class: `tbtn play ${eng.playing ? "on" : ""}`, title: "Play (Space)", id: "[Transport].play" }),
+    button(icon("start"), () => seek(0, recPrefs.countBeats), { class: "tbtn ghost", title: `Go to the start (${showKey(keyOf("start"))})` }),
+    button(needle(eng.playing), () => app.toggle(), { class: `tbtn play ${eng.playing ? "on" : ""}`, title: "Play (Space)", id: "[Transport].play" }),
     button(icon("stop"), () => app.stop(), { class: "tbtn ghost", title: "Stop (Space). Press twice to go to the start", id: "[Transport].stop" }),
     button(icon("rec"), toggleRecord, { class: `tbtn recbtn ${rec.on ? "on" : ""} ${rec.busy ? "disabled" : ""}`, title: `Record on the selected track (${showKey(keyOf("record"))})`, id: "[Transport].record" }),
     h("div", { class: "lcdbox" }, h("div", { class: "lcd-pos" }, pos, time),
@@ -115,6 +115,7 @@ function tempoMenu(e: MouseEvent) {
     }, { class: "big-tap" }),
     h("label", null, "Swing", h("input", { type: "range", min: 0, max: 0.8, step: 0.01, value: p.swing, oninput: (ev: Event) => { p.swing = Number((ev.target as HTMLInputElement).value); app.changed({ render: false }); } })),
     countInControl(),
+      leadInControl(),
     h("label", null, h("input", { type: "checkbox", checked: timeline.follow, onchange: (ev: Event) => { timeline.follow = (ev.target as HTMLInputElement).checked; } }), "Timeline follows the playhead"));
 }
 
@@ -125,7 +126,10 @@ function nav() {
   return h("nav", { class: `views ${layout.labels ? "" : "icons-only"}`, "aria-label": "Workspaces" }, ...shown.flatMap((v) => {
     const i = VIEW_INFO[v], k = keyOf(`view-${v}`), head = i.group !== group && layout.nav === "side" ? h("div", { class: "rail-group", "aria-hidden": "true" }, (group = i.group)) : null;
     return [head, h("button", { class: `tab ${app.view === v ? "on" : ""}`, title: `${i.label}${k ? ` (${showKey(k)})` : ""}`, "data-tip": i.about, "aria-current": app.view === v ? "page" : undefined, onclick: () => go(v) }, icon(i.icon), h("span", null, i.label))];
-  }).filter((x): x is HTMLDivElement | HTMLButtonElement => !!x));
+  }).filter((x): x is HTMLDivElement | HTMLButtonElement => !!x), app.view !== "dj" && app.view !== "master" ? h("button", {
+    class: `tab ${browser.open ? "on" : ""}`, title: "Sound browser", "aria-label": "Sound browser",
+    "aria-expanded": String(browser.open), onclick: () => toggleBrowser(),
+  }, icon("side"), h("span", null, "Sounds")) : null);
 }
 
 function tools() {

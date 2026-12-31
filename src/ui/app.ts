@@ -1,5 +1,6 @@
 import { allSaved, keepLast, lastSong, openBook, saved, saveError, writeSong } from "../io/songs.ts";
 import { renders, scoreInfo } from "../io/render-info.ts";
+import { recPrefs } from "./recordPrefs.ts";
 import { Engine } from "../core/engine.ts";
 import { Drums, Sampler } from "../core/instruments.ts";
 import { clipsOf, demoProject, findClip, type Clip, type Project, type Track } from "../core/project.ts";
@@ -269,7 +270,7 @@ class App {
     if (this.midi.clockOutputs.size) this.midi.transportOut("stop");
     this.render();
   }
-  toggle() { this.engine.playing ? this.stop() : this.play(); }
+  toggle() { this.engine.playing ? this.stop() : this.play(undefined, recPrefs.countBeats); }
 
   // ---------- live code ----------
   compile(track: Track) {

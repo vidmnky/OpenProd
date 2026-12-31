@@ -17,7 +17,7 @@ const SECTIONS: [Section, string][] = [
 type Row = { key: string; name: string; group: string; badge?: string; preview?: () => void; load: (newTrack: boolean) => void };
 
 export const browser = {
-  open: localStorage.getItem("openprod-browser") !== "0" && innerWidth > 900,
+  open: false,
   section: "instruments" as Section,
   query: "",
   sel: "",

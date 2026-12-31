@@ -37,7 +37,7 @@ export function studioActions() {
   addActions(
     { id: "play", label: "Play or stop", group: "Record and play", icon: "play", keys: "space", bare: true, run: () => app.toggle(), on: () => eng.playing },
     { id: "record", label: "Record", group: "Record and play", icon: "rec", keys: "r", bare: true, run: notDj(toggleRecord), on: () => rec.on, hint: "microphone audio midi take" },
-    { id: "start", label: "Go to the start", group: "Record and play", icon: "start", keys: "home", run: () => seek(0) },
+    { id: "start", label: "Go to the start", group: "Record and play", icon: "start", keys: "home", run: () => seek(0, recPrefs.countBeats) },
     { id: "loop", label: "Loop on or off", group: "Record and play", icon: "loop", keys: "mod+l", run: toggleLoop, on: () => !!eng.loop, hint: "cycle repeat" },
     { id: "metronome", label: "Metronome", group: "Record and play", icon: "metro", keys: "m", bare: true, run: () => app.toggleMetronome(), on: () => eng.metronome, hint: "click" },
     { id: "count", label: "Count in before recording", group: "Record and play", icon: "clock", run: () => { recPrefs.countBeats = recPrefs.countBeats ? 0 : recPrefs.lastCount; saveRecPrefs(); toast(recPrefs.countBeats ? `${recPrefs.countBeats} beats before recording` : "Recording starts at once"); app.render(); }, on: () => recPrefs.countBeats > 0 },

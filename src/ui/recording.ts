@@ -11,18 +11,25 @@ import { carve } from "./lanes.ts";
 import { loadTake, stash } from "../core/clip-audio.ts";
 import { floorBar, timeMap } from "../core/time.ts";
 
-const KEY = "openprod-recording";
-const stored = (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { return {}; } })();
-const beats = stored.countBeats ?? (stored.count ?? 1) * 4;
-export const recPrefs = {
-  countBeats: Number.isSafeInteger(beats) && beats >= 0 ? Number(beats) : 4,
-  lastCount: Number.isSafeInteger(stored.lastCount) && stored.lastCount > 0 ? Number(stored.lastCount) : 4,
-  offset: Number(stored.offset ?? 0),
-  measured: (stored.measured ?? null) as number | null,
-};
-export function saveRecPrefs() {
-  if (recPrefs.countBeats > 0) recPrefs.lastCount = recPrefs.countBeats;
-  localStorage.setItem(KEY, JSON.stringify(recPrefs));
+import { recPrefs, saveRecPrefs } from "./recordPrefs.ts";
+export { recPrefs, saveRecPrefs } from "./recordPrefs.ts";
+
+export function leadInControl() {
+  const input = h("input", { type: "number", class: "num-in", min: 0, step: 1,
+    value: String(recPrefs.leadInBeats), "aria-label": "Song lead-in (beats)",
+    oninput: () => {
+      const beats = input.valueAsNumber;
+      if (!Number.isSafeInteger(beats) || beats < 0) return;
+      recPrefs.leadInBeats = beats;
+      saveRecPrefs();
+      const source = fixSource();
+      if (source?.fixStart !== undefined) { app.checkpoint(); delete source.fixStart; app.changed({ render: false }); }
+      const window = source && fixWindow(source);
+      if (window && app.engine.loop && app.engine.punchTrack === source?.id) app.engine.loop = window;
+    },
+    onchange: () => { input.value = String(recPrefs.leadInBeats); app.render(); },
+  });
+  return h("label", null, "Song lead-in (beats) ", input);
 }
 
 export function countInControl() {
@@ -127,7 +134,25 @@ export function monitor(t: Track) {
 }
 
 // Called when the transport stops. Turns what was captured into a clip.
-export async function finishRecord() {
+let finishing: Promise<void> | undefined;
+
+export function finishRecord() {
+  if (!rec.on) return finishing;
+  if (rec.notes) return finishTake();
+  rec.busy = true;
+  finishing = finishTake().finally(() => { rec.busy = false; finishing = undefined; app.render(); });
+  return finishing;
+}
+
+// Finish writing the previous pass before changing the track or loop it belongs to.
+export async function stopForLoopChange() {
+  if (rec.busy && !finishing) return false;
+  if (app.engine.playing || rec.on) app.stop();
+  await finishing;
+  return true;
+}
+
+async function finishTake() {
   if (!rec.on) return;
   rec.on = false;
   if (app.engine.punchTrack) {

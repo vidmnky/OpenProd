@@ -345,7 +345,7 @@ export class Engine {
     const b = time.beat(time.sec(this.startBeat) + late);
     if (this.loop && this.mode === "arrange") {
       const [s, e] = this.loop;
-      if (b >= e) return s + ((b - s) % (e - s));
+      if (this.startBeat < e && b >= e) return s + ((b - s) % (e - s));
     }
     return b;
   }
@@ -353,6 +353,17 @@ export class Engine {
   // Audio clock time of a beat in the current run.
   timeOf(beat: number) { const t = this.time; return this.startTime + t.sec(beat) - t.sec(this.startBeat); }
   private beatAt(time: number) { const t = this.time; return t.beat(t.sec(this.startBeat) + time - this.startTime); }
+
+  seekTimeline(beat: number) {
+    const playing = this.playing;
+    if (playing) this.stop();
+    this.mode = "arrange";
+    this.startBeat = Math.max(0, beat);
+    if (playing) {
+      this.play(this.startBeat, this.ctx.currentTime);
+      this.tick();
+    }
+  }
 
   play(fromBeat = this.startBeat, at?: number) {
     if (this.playing) return;
@@ -382,7 +393,7 @@ export class Engine {
   stop() {
     this.arps.clear();
     if (!this.playing) { this.startBeat = 0; return; }
-    this.startBeat = this.mode === "arrange" ? this.beat : 0;
+    this.startBeat = this.mode === "arrange" ? Math.max(this.countIn, this.beat) : 0;
     this.playing = false;
     this.stopTimer();
     this.countIn = -Infinity;
@@ -570,7 +581,7 @@ export class Engine {
       if (!ch) continue;
       if (this.mode === "arrange") {
         const source = t.fixSource ? p.tracks.find(track => track.id === t.fixSource) : t;
-        if (source?.fixRanges?.length) {
+        if (source?.fixRanges) {
           const active = t.fixSource ? t.fixActive : p.tracks.some(track => track.fixSource === t.id && track.fixActive);
           const ranges = source.fixRanges.filter(r => r.takes === undefined ||
             !!r.chosen || (this.punchTrack === source.id && r.armed && !r.locked));
